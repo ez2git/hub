@@ -3096,6 +3096,43 @@
     });
   }
 
+  // ── Background / Tab-switch Auto-Pause & Audio Mute ──────────────
+  function _pauseAllAudioForBg() {
+    try {
+      Object.keys(bgmEls).forEach((k) => {
+        if (bgmEls[k] && !bgmEls[k].paused) {
+          try { bgmEls[k].pause(); } catch (e) {}
+        }
+      });
+      if (_webAudioCtx && _webAudioCtx.state === 'running') {
+        _webAudioCtx.suspend().catch(() => {});
+      }
+      if (scene === SCENE.INGAME && step === STEP.PLAY) {
+        enterPause();
+      }
+    } catch (e) {}
+  }
+
+  function _resumeAudioFromBg() {
+    try {
+      if (_webAudioCtx && _webAudioCtx.state === 'suspended') {
+        _webAudioCtx.resume().catch(() => {});
+      }
+      if (!options.muted && (scene === SCENE.TITLE || scene === SCENE.MODE || scene === SCENE.TUTORIAL || scene === SCENE.RECORD)) {
+        syncBgm();
+      }
+    } catch (e) {}
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) _pauseAllAudioForBg();
+    else _resumeAudioFromBg();
+  });
+  window.addEventListener('pagehide', _pauseAllAudioForBg);
+  window.addEventListener('pageshow', (e) => {
+    if (!document.hidden) _resumeAudioFromBg();
+  });
+
   // Try starting Title BGM immediately on load (falls back smoothly to first tap if blocked)
   ensureBgm();
 
