@@ -497,7 +497,9 @@
     { key: 'ingame2', file: 'ingame_bgm_2.m4a', label: 'ELECTRO BOUNCE 126' },
     { key: 'ingame3', file: 'ingame_bgm_3.m4a', label: 'EUPHORIC TRANCE 138' },
     { key: 'ingame4', file: 'ingame_bgm_4.m4a', label: 'BASS HOUSE 124' },
-    { key: 'ingame5', file: 'ingame_bgm_5.m4a', label: 'HAPPY RAVE 142' }
+    { key: 'ingame5', file: 'ingame_bgm_5.m4a', label: 'HAPPY RAVE 142' },
+    { key: 'ingame6', file: 'ingame_bgm_6.m4a', label: 'FUTURE BASS 130' },
+    { key: 'ingame7', file: 'ingame_bgm_7.m4a', label: 'CYBER HARDSTYLE 150' }
   ];
   let currentIngameIdx = 0;
   let lastIngameIdx = -1;
@@ -635,12 +637,22 @@
   }
 
   function ensureBgm() {
-    if (bgmEls.title && bgmEls.lobby && bgmEls.ingame1 && bgmEls.ingame5) return bgmEls;
+    if (bgmEls.title && bgmEls.lobby && bgmEls.ingame1 && bgmEls.ingame7) return bgmEls;
     try {
       if (!bgmEls.title) bgmEls.title = makeDomAudio('title_bgm.m4a', true, 0.72);
       if (!bgmEls.lobby) bgmEls.lobby = makeDomAudio('lobby_bgm.m4a', true, 0.66);
       INGAME_TRACKS.forEach((tr) => {
-        if (!bgmEls[tr.key]) bgmEls[tr.key] = makeDomAudio(tr.file, true, 0.68);
+        if (!bgmEls[tr.key]) {
+          // Backspin is baked directly into the end of each BGM file (zero extra load/lag!)
+          const el = makeDomAudio(tr.file, false, 0.68);
+          el.addEventListener('ended', () => {
+            if (!options.muted && scene === SCENE.INGAME && step !== STEP.GAMEOVER) {
+              pickNextIngameTrack();
+              syncBgm();
+            }
+          });
+          bgmEls[tr.key] = el;
+        }
       });
     } catch (e) {
       bgmStatus = 'ERR:' + (e && e.name ? e.name : 'INIT');
@@ -669,53 +681,7 @@
       if (options.muted) bgmStatus = 'MUTED';
       return;
     }
-    // Store screenshot capture hooks (clickable transparent micro-buttons for store preview)
-  const _pt = document.getElementById('promo-title');
-  if (_pt) _pt.addEventListener('click', () => {
-    window.__promoFreeze = false;
-    ciFadeOutAt = 0;
-    scene = SCENE.TITLE;
-    logoDropped = true;
-    logoY = logoTargetY;
-    logoVelY = 0;
-    appStartTime = Date.now() - 2000;
-    draw(Date.now());
-  });
-  const _pl = document.getElementById('promo-lobby');
-  if (_pl) _pl.addEventListener('click', () => {
-    window.__promoFreeze = false;
-    ciFadeOutAt = 0;
-    scene = SCENE.MODE;
-    draw(Date.now());
-  });
-  const _pp = document.getElementById('promo-play');
-  if (_pp) _pp.addEventListener('click', () => {
-    window.__promoFreeze = true;
-    ciFadeOutAt = 0;
-    inputMode = 'MOBILE';
-    scene = SCENE.INGAME;
-    step = STEP.PLAY;
-    gameStartTime = Date.now() - 18500;
-    currentBPM = 94;
-    hp = 820;
-    score = 14800;
-    combo = 42;
-    maxCombo = 42;
-    comboScale = 1.1;
-    mvPattern = 0;
-    groovePulse = 0.88;
-    grooveLastBeat = Date.now();
-    notes = [];
-    notesStart = 0;
-    for (let i = 0; i < 10; i++) {
-      notes.push({ x: JUDGE_X + 24 + i * 44, y: START_Y + ((i * 2) % GRID) * GAP, isRemix: (i === 2 || i === 6), hit: false, miss: false });
-    }
-    judgeTxt = { t: 'COOL', c: '#0ff', e: Date.now() + 60000 };
-    remixTxt = { t: 'REMIX!', c: 'FLASH', e: Date.now() + 60000 };
-    draw(Date.now());
-  });
-
-  ensureBgm();
+    ensureBgm();
     Object.keys(bgmEls).forEach((k) => {
       if (k !== want && bgmEls[k] && !bgmEls[k].paused) {
         try { bgmEls[k].pause(); } catch (e) {}
@@ -792,9 +758,9 @@
   }
 
   // ── Original Web Audio API Synth Engine (zero-latency keysounds) ──
-  const _COOL_NOTES = [523.25, 587.33, 659.25, 783.99, 880.00, 1046.50];
-  const _GOOD_NOTES = [392.00, 440.00, 493.88, 523.25, 587.33, 659.25];
-  const _REMIX_ARPS = [880.00, 1046.50, 1174.66, 1318.51];
+  const _COOL_NOTES = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25];
+  const _GOOD_NOTES = [196.00, 220.00, 246.94, 261.63, 293.66, 329.63];
+  const _REMIX_ARPS = [440.00, 523.25, 587.33, 659.25];
   const _missCurve = new Float32Array(256);
   for (let i = 0; i < 256; i++) {
     const x = (i * 2) / 256 - 1;
@@ -987,7 +953,7 @@
     grooveLastBeat = 0;
     groovePulse = 0;
     mvPhase = 0;
-    mvPattern = 0;
+    mvPattern = (Math.random() < 0.25) ? 12 : Math.floor(Math.random() * 12);
     mvTimer = Date.now();
     judgeTxt = { t: '', c: '', e: 0 };
     remixTxt = { t: '', c: '', e: 0 };
@@ -1088,7 +1054,7 @@
       const n = notes[i];
       if (n.isRemix && !n.hit && !n.miss && Math.abs(n.x - JUDGE_X) < 35 && Math.abs(n.y - cueY) < 40) {
         n.hit = true;
-        hp = Math.min(MAX_HP, hp + 20);
+        hp = Math.min(MAX_HP, hp + 10);
         playSound('remix');
         applyJudge('COOL', 300, flash, true);
         remixHitFx.push({ x: getVisualJudgeX(), y: cueY, e: Date.now() + 600 });
@@ -1101,7 +1067,7 @@
   function handleRemixAction() {
     if (!checkRemixHit()) {
       score = Math.max(0, score - 400);
-      hp = Math.max(0, hp - 45);
+      hp = Math.max(0, hp - 90);
       shake = 8;
       combo = 0;
       countMiss++;
@@ -1449,14 +1415,14 @@
             if (!n.hit && !n.miss) {
               if (!n.isRemix && Math.abs(n.x - JUDGE_X) < 10 && Math.abs(n.y - cueY) < 25) {
                 n.hit = true;
-                hp = Math.min(MAX_HP, hp + 8);
+                hp = Math.min(MAX_HP, hp + 4);
                 applyJudge(Math.abs(n.y - cueY) < 10 ? 'COOL' : 'GOOD', 100, '#0ff', false);
               }
               if (n.x < JUDGE_X - 25) {
                 n.miss = true;
                 countMiss++;
                 combo = 0;
-                hp = Math.max(0, hp - 23);
+                hp = Math.max(0, hp - 46);
                 playSound('miss');
                 judgeTxt = { t: 'MISS', c: '#f00', e: now + 600 };
                 if (n.isRemix) remixTxt = { t: 'REMIX FAIL', c: '#f00', e: now + 1000 };
@@ -2212,8 +2178,48 @@
       drawArcadeBtn(PAUSE_BTN.x, PAUSE_BTN.y, PAUSE_BTN.w, PAUSE_BTN.h, 'SETTING', '#ffdd33', sh, 13, 6);
 
       MODE_BUTTONS.forEach((btn) => {
-        const h = pointerPos.x > 200 - btn.w / 2 && pointerPos.x < 200 + btn.w / 2 && pointerPos.y > btn.y && pointerPos.y < btn.y + btn.h;
-        drawArcadeBtn(200 - btn.w / 2, btn.y, btn.w, btn.h, btn.label, btn.color, h, 34, 14);
+        const bx = 200 - btn.w / 2;
+        const h = pointerPos.x > bx && pointerPos.x < bx + btn.w && pointerPos.y > btn.y && pointerPos.y < btn.y + btn.h;
+        drawArcadeBtn(bx, btn.y, btn.w, btn.h, btn.label, btn.color, h, 34, 14);
+        // Subtle device illustration watermark inside MOBILE PLAY / PC PLAY buttons
+        if (btn.id === 'MOBILE' || btn.id === 'PC') {
+          ctx.save();
+          roundRectPath(bx + 2, btn.y + 2, btn.w - 4, btn.h - 4, 12);
+          ctx.clip();
+          const ix = bx + btn.w - 64;
+          const iy = btn.y + btn.h / 2;
+          ctx.globalAlpha = h ? 0.24 : 0.14;
+          ctx.strokeStyle = btn.color;
+          ctx.fillStyle = btn.color;
+          ctx.lineWidth = 2.5;
+          if (btn.id === 'MOBILE') {
+            // Smartphone silhouette + touch ring
+            roundRectPath(ix - 20, iy - 34, 40, 68, 8);
+            ctx.stroke();
+            ctx.fillRect(ix - 15, iy - 25, 30, 46);
+            ctx.globalAlpha = h ? 0.34 : 0.22;
+            ctx.beginPath(); ctx.arc(ix, iy + 27, 3, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6;
+            ctx.beginPath(); ctx.arc(ix - 2, iy - 2, 10, 0, Math.PI * 2); ctx.stroke();
+            ctx.beginPath(); ctx.arc(ix - 2, iy - 2, 18, -0.7, 1.8); ctx.stroke();
+          } else {
+            // Desktop monitor + compact keyboard silhouette
+            roundRectPath(ix - 34, iy - 28, 68, 42, 5);
+            ctx.stroke();
+            ctx.globalAlpha = h ? 0.18 : 0.10;
+            ctx.fillRect(ix - 29, iy - 23, 58, 32);
+            ctx.globalAlpha = h ? 0.26 : 0.15;
+            ctx.fillRect(ix - 6, iy + 14, 12, 8);
+            ctx.fillRect(ix - 20, iy + 21, 40, 4);
+            // Keyboard deck bar
+            roundRectPath(ix - 32, iy + 28, 64, 9, 3);
+            ctx.stroke();
+            for (let kx = -26; kx <= 22; kx += 8) {
+              ctx.fillRect(ix + kx, iy + 30.5, 5, 4);
+            }
+          }
+          ctx.restore();
+        }
       });
 
     } else if (scene === SCENE.TUTORIAL) {
@@ -2352,7 +2358,7 @@
         ctx.fillStyle = '#ff0';
         ctx.font = 'bold 22px Arial';
         ctx.textAlign = options.reversePlay ? 'left' : 'right';
-        ctx.fillText('x2', options.reversePlay ? rf.x + 10 : rf.x - 10, rf.y + 8);
+        ctx.fillText('x2', options.reversePlay ? rf.x + 34 : rf.x - 34, rf.y + 8);
         ctx.restore();
       });
 
@@ -2419,12 +2425,46 @@
       ctx.fillStyle = deckGrad;
       ctx.fillRect(0, deckTop, 400, deckH);
 
-      // Brushed horizontal aluminum micro-grain lines
+      // Rich Carbon-Fiber Diagonal Weave + Brushed Aluminum Micro-Grain Texture
       ctx.save();
-      ctx.fillStyle = 'rgba(255,255,255,0.022)';
+      // Subtle carbon diamond twill pattern across deck
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, deckTop, 400, deckH);
+      ctx.clip();
+      for (let dy = deckTop - 8; dy < 708; dy += 8) {
+        const shift = ((dy - deckTop) / 8) % 2 === 0 ? 0 : 4;
+        for (let dx = -8; dx < 408; dx += 8) {
+          ctx.fillStyle = 'rgba(255,255,255,0.028)';
+          ctx.fillRect(dx + shift, dy, 4, 3);
+          ctx.fillStyle = 'rgba(0,220,255,0.014)';
+          ctx.fillRect(dx + shift + 4, dy + 4, 3, 2);
+        }
+      }
+      // Diagonal satin metallic sheen band
+      const sheen = ctx.createLinearGradient(0, deckTop, 400, 700);
+      sheen.addColorStop(0, 'rgba(0,245,255,0.04)');
+      sheen.addColorStop(0.32, 'rgba(255,255,255,0.05)');
+      sheen.addColorStop(0.55, 'rgba(0,0,0,0)');
+      sheen.addColorStop(0.78, 'rgba(255,45,149,0.04)');
+      sheen.addColorStop(1, 'rgba(0,0,0,0.08)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(0, deckTop, 400, deckH);
+      // Brushed horizontal aluminum micro-grain lines
+      ctx.fillStyle = 'rgba(255,255,255,0.018)';
       for (let ly = deckTop + 3; ly < 700; ly += 4) {
         ctx.fillRect(0, ly, 400, 1);
       }
+      // Subtle center divider engraved grooves between turntable and REMIX deck
+      ctx.strokeStyle = 'rgba(255,255,255,0.045)';
+      ctx.lineWidth = 1;
+      for (let gx = 192; gx <= 216; gx += 6) {
+        ctx.beginPath();
+        ctx.moveTo(gx, deckTop + 26);
+        ctx.lineTo(gx, 668);
+        ctx.stroke();
+      }
+      ctx.restore();
 
       // Top chamfered metallic console trim bar
       const trim = ctx.createLinearGradient(0, deckTop, 0, deckTop + 6);
@@ -2623,65 +2663,112 @@
         ctx.save();
         ctx.translate(200, UI_INFO_Y);
         if (combo > 0) {
+          const numStr = String(combo);
+          // Measure unscaled number width so the static 'COMBO' label hugs right next to it
+          ctx.save();
+          ctx.font = 'bold 58px "Barlow Condensed", "Arial Black", sans-serif';
+          const numW = ctx.measureText(numStr).width;
+          ctx.restore();
+
+          // Big centered number (keeps pop scale animation)
           ctx.save();
           ctx.scale(comboScale, comboScale);
-          ctx.font = 'bold 46px "Barlow Condensed", "Arial Black", sans-serif';
+          ctx.font = 'bold 58px "Barlow Condensed", "Arial Black", sans-serif';
           ctx.textAlign = 'center';
           ctx.lineWidth = 5;
-          ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-          ctx.strokeText(`${combo} COMBO`, 0, 0);
+          ctx.strokeStyle = 'rgba(0,0,0,0.88)';
+          ctx.strokeText(numStr, 0, 0);
           ctx.shadowColor = '#ff0';
           ctx.shadowBlur = 12;
           ctx.fillStyle = '#ffe84d';
-          ctx.fillText(`${combo} COMBO`, 0, 0);
+          ctx.fillText(numStr, 0, 0);
+          ctx.restore();
+
+          // Small crisp static 'COMBO' pinned cleanly beside the centered number (no scale animation)
+          ctx.save();
+          ctx.font = 'bold 16px "Barlow Condensed", "Arial Black", sans-serif';
+          ctx.textAlign = 'left';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(0,0,0,0.88)';
+          const lblX = numW / 2 + 8;
+          ctx.strokeText('COMBO', lblX, -2);
+          ctx.fillStyle = '#ffe84d';
+          ctx.fillText('COMBO', lblX, -2);
           ctx.restore();
         }
         if (now < remixTxt.e) {
           ctx.save();
-          ctx.font = 'bold 38px "Barlow Condensed", "Arial Black", sans-serif';
+          ctx.translate(0, 26);
+          const isRemixFail = remixTxt.c !== 'FLASH';
+          // Sharp angular cyber-tech display font distinctly separated from COMBO & judge text
+          ctx.font = '800 22px "JetBrains Mono", "Courier New", monospace';
           ctx.textAlign = 'center';
-          ctx.lineWidth = 5;
-          ctx.strokeStyle = 'rgba(0,0,0,0.9)';
-          ctx.strokeText(remixTxt.t, 0, 36);
-          ctx.shadowColor = '#ff0088';
-          ctx.shadowBlur = 14;
-          ctx.fillStyle = remixTxt.c === 'FLASH' ? flashColor : remixTxt.c;
-          ctx.fillText(remixTxt.t, 0, 36);
+          ctx.textBaseline = 'middle';
+          ctx.lineJoin = 'miter';
+          ctx.miterLimit = 2;
+          // Crisp spaced lettering with sharp hairline border
+          const rLabel = remixTxt.t.split('').join(' ');
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = isRemixFail ? '#26000b' : '#05060e';
+          ctx.strokeText(rLabel, 0, 0);
+          ctx.shadowColor = isRemixFail ? '#ff2a55' : '#00f5ff';
+          ctx.shadowBlur = 10;
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = isRemixFail ? '#ff4d6d' : '#00f5ff';
+          ctx.strokeText(rLabel, 0, 0);
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = isRemixFail ? '#ffe0e6' : flashColor;
+          ctx.fillText(rLabel, 0, 0);
           ctx.restore();
         }
         ctx.restore();
       }
 
       if (now < judgeTxt.e) {
-        if (judgeTxt.t === 'COOL') {
-          const cf = ['#ffe84d', '#ffffff', '#00f6ff', '#ff66e0', '#ffe84d'][Math.floor(now / 55) % 5];
-          const scl = 1.0 + 0.14 * Math.abs(Math.sin(now / 75));
-          ctx.save();
-          ctx.translate(vJX, cueY - 48);
-          ctx.scale(scl, scl);
-          ctx.font = 'bold 44px "Barlow Condensed", "Arial Black", sans-serif';
-          ctx.textAlign = 'center';
-          ctx.lineWidth = 5;
-          ctx.strokeStyle = 'rgba(0,0,0,0.9)';
-          ctx.strokeText('COOL', 0, 0);
-          ctx.shadowColor = cf;
-          ctx.shadowBlur = 14;
-          ctx.fillStyle = cf;
-          ctx.fillText('COOL', 0, 0);
-          ctx.restore();
+        const isCool = judgeTxt.t === 'COOL';
+        const isGood = judgeTxt.t === 'GOOD';
+        const scl = isCool ? (1.0 + 0.12 * Math.abs(Math.sin(now / 75))) : 1.0;
+        const jSize = isCool ? 37 : 29; // ~15% smaller than 44px / 34px
+        const rimColor = isCool
+          ? (['#00f5ff', '#ff2d95', '#ffe84d', '#00f5ff'][Math.floor(now / 65) % 4])
+          : (isGood ? '#39ff88' : '#4a0014');
+        ctx.save();
+        ctx.translate(vJX, cueY - 46);
+        ctx.scale(scl, scl);
+        ctx.font = `900 ${jSize}px "Barlow Condensed", "Arial Black", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        // Outer dark arcade outline
+        ctx.lineWidth = isCool ? 7 : 6;
+        ctx.strokeStyle = 'rgba(5,6,14,0.94)';
+        ctx.strokeText(judgeTxt.t, 0, 0);
+        // Neon cyan/magenta bevel rim glow
+        ctx.shadowColor = rimColor;
+        ctx.shadowBlur = isCool ? 14 : 9;
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = rimColor;
+        ctx.strokeText(judgeTxt.t, 0, 0);
+        ctx.shadowBlur = 0;
+        // Metallic chrome logo fill gradient
+        const jg = ctx.createLinearGradient(0, -jSize * 0.55, 0, jSize * 0.55);
+        if (isCool) {
+          jg.addColorStop(0, '#ffffff');
+          jg.addColorStop(0.42, '#d8f6ff');
+          jg.addColorStop(0.55, '#6eeaff');
+          jg.addColorStop(1, '#ff77cc');
+        } else if (isGood) {
+          jg.addColorStop(0, '#ffffff');
+          jg.addColorStop(0.5, '#b8ffd6');
+          jg.addColorStop(1, '#22e577');
         } else {
-          ctx.save();
-          ctx.font = 'bold 34px "Barlow Condensed", "Arial Black", sans-serif';
-          ctx.textAlign = 'center';
-          ctx.lineWidth = 4;
-          ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-          ctx.strokeText(judgeTxt.t, vJX, cueY - 48);
-          ctx.shadowColor = judgeTxt.c;
-          ctx.shadowBlur = 10;
-          ctx.fillStyle = judgeTxt.c;
-          ctx.fillText(judgeTxt.t, vJX, cueY - 48);
-          ctx.restore();
+          jg.addColorStop(0, '#fff2f4');
+          jg.addColorStop(0.48, '#ff758f');
+          jg.addColorStop(1, '#ff2a55');
         }
+        ctx.fillStyle = jg;
+        ctx.fillText(judgeTxt.t, 0, 0);
+        ctx.restore();
       }
 
       fx.forEach((f) => {
@@ -2736,14 +2823,15 @@
           // Chromatic glitch STAGE FAILED text
           const gx = (Math.random() < 0.28) ? (Math.random() - 0.5) * 10 : 0;
           ctx.textAlign = 'center';
-          ctx.font = 'bold 64px "Barlow Condensed", "Arial Black", sans-serif';
+          ctx.font = '900 46px "Barlow Condensed", "Arial Black", Impact, sans-serif';
+          const sfMaxW = 356;
           ctx.fillStyle = 'rgba(0,246,255,0.65)';
-          ctx.fillText('STAGE FAILED', 200 - 3 + gx, 358);
+          ctx.fillText('STAGE FAILED', 200 - 3 + gx, 358, sfMaxW);
           ctx.fillStyle = 'rgba(255,0,85,0.75)';
-          ctx.fillText('STAGE FAILED', 200 + 3 - gx, 358);
+          ctx.fillText('STAGE FAILED', 200 + 3 - gx, 358, sfMaxW);
           ctx.shadowColor = '#ff1f44'; ctx.shadowBlur = 22;
           ctx.fillStyle = '#fff5f7';
-          ctx.fillText('STAGE FAILED', 200, 358);
+          ctx.fillText('STAGE FAILED', 200, 358, sfMaxW);
           ctx.shadowBlur = 0;
 
           ctx.fillStyle = '#ff6b88';
