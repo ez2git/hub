@@ -242,7 +242,7 @@
   let scratchAccelStep = 0;
   let scratchLastDir = 0;
   let scratchMoveLog = [];
-  const SCRATCH_ACCEL_WINDOW = 80;
+  const SCRATCH_ACCEL_WINDOW = 120;
   const SCRATCH_ACCEL_DIST = 36;
   const SCRATCH_ACCEL_STEPS = 5;
   const SCRATCH_ACCEL_MAX = 1.45;
@@ -3586,8 +3586,7 @@
         // Big sliding icon + Korean name
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.shadowColor = itemCutin.color;
-        ctx.shadowBlur = 16;
+        ctx.shadowBlur = 0;
         ctx.font = '900 28px Pretendard, "Barlow Condensed", "Arial Black", sans-serif';
         ctx.lineWidth = 5;
         ctx.strokeStyle = 'rgba(0,0,0,0.92)';
