@@ -1498,10 +1498,23 @@
         if (dx * dx + dy * dy < rp.hitR * rp.hitR) {
           remixBtnPressed = true;
           handleRemixAction();
-        } else if (scratchTouchId === null) {
-          scratchTouchId = t.identifier;
-          dragging = true;
-          lastY = t.clientY;
+        } else {
+          // Verify any stored scratchTouchId is actually still active on screen (protects against swallowed touchend/touchcancel)
+          if (scratchTouchId !== null) {
+            let stillActive = false;
+            for (let j = 0; j < e.touches.length; j++) {
+              if (e.touches[j].identifier === scratchTouchId && e.touches[j].identifier !== t.identifier) {
+                stillActive = true;
+                break;
+              }
+            }
+            if (!stillActive) { scratchTouchId = null; dragging = false; }
+          }
+          if (scratchTouchId === null) {
+            scratchTouchId = t.identifier;
+            dragging = true;
+            lastY = t.clientY;
+          }
         }
       } else {
         handleTap(pos, true);
@@ -1540,8 +1553,25 @@
     remixBtnPressed = false;
   }, { passive: false });
 
+  function resetInputState() {
+    dragging = false;
+    scratchTouchId = null;
+    remixBtnPressed = false;
+    spacePressed = false;
+  }
+
+  canvas.addEventListener('touchcancel', (e) => {
+    if (inputMode !== 'MOBILE') return;
+    resetInputState();
+  }, { passive: false });
+
+  window.addEventListener('blur', resetInputState);
+  window.addEventListener('pagehide', resetInputState);
+  window.addEventListener('pageshow', resetInputState);
+
   // Keep audio unlocked when app comes back from background (and pause loop when hidden)
   document.addEventListener('visibilitychange', () => {
+    resetInputState();
     if (document.hidden) {
       if (silentAudioEl && !silentAudioEl.paused) {
         try { silentAudioEl.pause(); } catch (e) {}
