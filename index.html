@@ -86,8 +86,8 @@
   const SENSITIVITY = 1.5;
   const GAP = 24;
   const GRID = 5;
-  const MIN_BPM = 90;
-  const MAX_BPM = 160;
+  const MIN_BPM = 80;
+  const MAX_BPM = 200;
   const BAR_WIDTH = 800;
   const STEPS_PER_BAR = 32;
   const UI_INFO_Y = 115;
@@ -279,23 +279,24 @@
   // ── Item System (Buffs + Debuffs, Mystery Roll) ────────────────
   const ITEM_DEFS = [
     // Buffs
-    { id: 'MISS_GUARD', label: 'MISS GUARD +3',   cutin: '미스 가드 +3!', sub: '3 MISS BLOCKED',       short: 'GUARD', color: '#00e5ff', icon: '🛡', debuff: false },
+    { id: 'MISS_GUARD', label: 'MISS GUARD +5',   cutin: '미스 가드 +5!', sub: '5 MISS BLOCKED',       short: 'GUARD', color: '#00e5ff', icon: '🛡', debuff: false },
     { id: 'AUTO_PLAY',  label: 'AUTO PLAY',       cutin: '오토 플레이!',  sub: '5s FULL AUTO',         short: 'AUTO',  color: '#ffe033', icon: '⚡', debuff: false },
     { id: 'BIG_NOTE',   label: 'BIG NOTE x2',     cutin: '빅 노트!',      sub: 'SIZE x2 · SCORE x2',   short: 'BIG N', color: '#ff66cc', icon: '●', debuff: false },
     { id: 'BIG_CUE',    label: 'BIG CUE +50%',    cutin: '빅 큐!',        sub: 'CUE & JUDGE +50%',     short: 'BIG C', color: '#39ff88', icon: '▮', debuff: false },
     { id: 'SPEED_DOWN', label: 'SPEED DOWN -5%',  cutin: '스피드 다운!',  sub: 'BPM -5%',              short: 'SLOW',  color: '#4da6ff', icon: '▼', debuff: false },
     // Debuffs
     { id: 'SMALL_NOTE', label: 'SMALL NOTE x2',   cutin: '스몰 노트!',    sub: 'SIZE -50% · SCORE x2', short: 'SML N', color: '#ff5e7e', icon: '•', debuff: true },
-    { id: 'SMALL_CUE',  label: 'SMALL CUE -40%',  cutin: '스몰 큐!',      sub: 'CUE & JUDGE -40%',     short: 'SML C', color: '#ff8a00', icon: '▪', debuff: true },
+    { id: 'SMALL_CUE',  label: 'SMALL CUE -30%',  cutin: '스몰 큐!',      sub: 'CUE & JUDGE -30%',     short: 'SML C', color: '#ff8a00', icon: '▪', debuff: true },
     { id: 'SPEED_UP',   label: 'SPEED UP +3%',    cutin: '스피드 업!',    sub: 'BPM +3%',              short: 'FAST',  color: '#ff3355', icon: '▲', debuff: true },
-    { id: 'SUDDEN',     label: 'SUDDEN ATTACK',   cutin: '서든 어택!',    sub: '8s 30% COVER',         short: 'SHLD',  color: '#ff4444', icon: '▓', debuff: true }
+    { id: 'SUDDEN',       label: 'SUDDEN ATTACK',  cutin: '서든 어택!',      sub: '8s 30% COVER',         short: 'SHLD',  color: '#ff4444', icon: '▓', debuff: true },
+    { id: 'BABY_SCRATCH', label: 'BABY SCRATCH',   cutin: '베이비 스크래치!', sub: '20s TOP / BOTTOM ONLY', short: 'SCRTC', color: '#e879f9', icon: '⇄', debuff: false }
   ];
   function pickRandomItem() {
     return ITEM_DEFS[Math.floor(Math.random() * ITEM_DEFS.length)];
   }
   function getCueScale(now) {
     if (now < bigCueUntil) return 1.5;
-    if (now < smallCueUntil) return 0.6;
+    if (now < smallCueUntil) return 0.7;
     return 1.0;
   }
   function getNoteRadius(now) {
@@ -315,13 +316,14 @@
   let bigCueUntil = 0;
   let smallCueUntil = 0;
   let suddenUntil = 0;
+  let babyScratchUntil = 0;
   let itemBanner = { text: '', color: '#fff', until: 0 };
   let itemFlash = { color: '#fff', start: 0, until: 0 };
   let itemCutin = { text: '', sub: '', icon: '', color: '#fff', debuff: false, start: 0, dur: 2100, until: 0 };
   let lastRolledItem = { icon: '', color: '#fff', until: 0 };
   let itemGaugeHitAt = 0;
   let bpmFlash = { color: '#5cf6ff', text: '', until: 0 };
-  let bpmOffset = 0;
+  let lastBpmTick = 0;
 
   let playRecords = [];
   try {
@@ -724,7 +726,7 @@
     if (options.muted) return null;
     if (scene === SCENE.TITLE) return 'title';
     if (scene === SCENE.MODE || scene === SCENE.TUTORIAL || scene === SCENE.RECORD) return 'lobby';
-    if (scene === SCENE.INGAME) return (step === STEP.GAMEOVER) ? null : INGAME_TRACKS[currentIngameIdx].key;
+    if (scene === SCENE.INGAME) return (step === STEP.GAMEOVER || step === STEP.COUNTDOWN) ? null : INGAME_TRACKS[currentIngameIdx].key;
     if (scene === SCENE.PAUSE) return settingOrigin === 'mode' ? 'lobby' : null;
     return null;
   }
@@ -989,6 +991,7 @@
     if (bigCueUntil > pauseStartTime) bigCueUntil += delta;
     if (smallCueUntil > pauseStartTime) smallCueUntil += delta;
     if (suddenUntil > pauseStartTime) suddenUntil += delta;
+    if (babyScratchUntil > pauseStartTime) babyScratchUntil += delta;
     if (itemBanner.until > pauseStartTime) itemBanner.until += delta;
     if (itemFlash.until > pauseStartTime) { itemFlash.start += delta; itemFlash.until += delta; }
     if (itemCutin.until > pauseStartTime) { itemCutin.start += delta; itemCutin.until += delta; }
@@ -1090,13 +1093,14 @@
     bigCueUntil = 0;
     smallCueUntil = 0;
     suddenUntil = 0;
+    babyScratchUntil = 0;
     itemBanner = { text: '', color: '#fff', until: 0 };
     itemFlash = { color: '#fff', start: 0, until: 0 };
     itemCutin = { text: '', sub: '', icon: '', color: '#fff', debuff: false, start: 0, dur: 2100, until: 0 };
     lastRolledItem = { icon: '', color: '#fff', until: 0 };
     itemGaugeHitAt = 0;
     bpmFlash = { color: '#5cf6ff', text: '', until: 0 };
-    bpmOffset = 0;
+    lastBpmTick = 0;
   }
 
   function recordResult() {
@@ -1124,8 +1128,16 @@
     saveRecords();
   }
 
+  function mapLaneForBabyScratch(lane, active) {
+    if (!active) return lane;
+    if (lane <= 1) return 0; // lines 1,2 -> line 1 (top)
+    if (lane >= 3) return 4; // lines 4,5 -> line 5 (bottom)
+    return Math.random() < 0.5 ? 0 : 4; // line 3 -> 1 or 5 randomly
+  }
+
   function createPattern(startX) {
     const isAutoSpawn = Date.now() < autoPlayUntil;
+    const isBabyScratch = Date.now() < babyScratchUntil;
     const prob = Math.random();
     if (prob < 0.15) {
       const s = BAR_WIDTH / 16;
@@ -1139,7 +1151,8 @@
           lane = Math.random() < 0.5 ? 0 : 4;
           centerUsed = false;
         }
-        notes.push({ x: startX + i * s, y: START_Y + lane * GAP, isRemix: Math.random() < 0.05, hit: false, miss: false, isAuto: isAutoSpawn });
+        lane = mapLaneForBabyScratch(lane, isBabyScratch);
+        notes.push({ x: startX + i * s, y: START_Y + lane * GAP, isRemix: Math.random() < 0.05, hit: false, miss: false, isAuto: isAutoSpawn, isBaby: isBabyScratch });
       }
     } else if (prob < 0.25) {
       const l1 = Math.floor(Math.random() * GRID);
@@ -1147,13 +1160,15 @@
       do { l2 = Math.floor(Math.random() * GRID); } while (l2 === l1);
       const s = BAR_WIDTH / 16;
       for (let i = 0; i < 16; i++) {
-        notes.push({ x: startX + i * s, y: START_Y + (i % 2 === 0 ? l1 : l2) * GAP, isRemix: Math.random() < 0.05, hit: false, miss: false, isAuto: isAutoSpawn });
+        const lane = mapLaneForBabyScratch(i % 2 === 0 ? l1 : l2, isBabyScratch);
+        notes.push({ x: startX + i * s, y: START_Y + lane * GAP, isRemix: Math.random() < 0.05, hit: false, miss: false, isAuto: isAutoSpawn, isBaby: isBabyScratch });
       }
     } else {
       const s = BAR_WIDTH / STEPS_PER_BAR;
       for (let i = 0; i < STEPS_PER_BAR; i++) {
         if (Math.random() < 0.3) {
-          notes.push({ x: startX + i * s, y: START_Y + Math.floor(Math.random() * GRID) * GAP, isRemix: Math.random() < 0.15, hit: false, miss: false, isAuto: isAutoSpawn });
+          const lane = mapLaneForBabyScratch(Math.floor(Math.random() * GRID), isBabyScratch);
+          notes.push({ x: startX + i * s, y: START_Y + lane * GAP, isRemix: Math.random() < 0.15, hit: false, miss: false, isAuto: isAutoSpawn, isBaby: isBabyScratch });
         }
       }
     }
@@ -1172,7 +1187,7 @@
     lastRolledItem = { icon: item.icon, color: item.color, until: now + 1500 };
     let cutinSub = item.sub;
     if (item.id === 'MISS_GUARD') {
-      missGuardCount += 3;
+      missGuardCount += 5;
     } else if (item.id === 'AUTO_PLAY') {
       autoPlayUntil = Math.max(now, autoPlayUntil) + 5000;
       itemBanner = { text: 'AUTO PLAY', color: item.color, until: autoPlayUntil };
@@ -1191,12 +1206,11 @@
     } else if (item.id === 'SMALL_CUE') {
       bigCueUntil = 0;
       smallCueUntil = Math.max(now, smallCueUntil) + 10000;
-      itemBanner = { text: 'SMALL CUE -40%', color: item.color, until: smallCueUntil };
+      itemBanner = { text: 'SMALL CUE -30%', color: item.color, until: smallCueUntil };
     } else if (item.id === 'SPEED_DOWN') {
       const dec = Math.max(1, Math.round(currentBPM * 0.05));
       const newBPM = Math.max(60, currentBPM - dec);
       const actualDec = currentBPM - newBPM;
-      bpmOffset += actualDec;
       currentBPM = newBPM;
       cutinSub = actualDec > 0 ? `BPM -${actualDec} (-5%)` : 'MIN BPM (60)';
       itemBanner = { text: actualDec > 0 ? `SPEED DOWN -${actualDec} BPM` : 'SPEED DOWN (MIN 60)', color: item.color, until: now + 2600 };
@@ -1205,7 +1219,6 @@
       const inc = Math.max(1, Math.round(currentBPM * 0.03));
       const newBPM = Math.min(MAX_BPM, currentBPM + inc);
       const actualInc = newBPM - currentBPM;
-      bpmOffset -= actualInc;
       currentBPM = newBPM;
       cutinSub = actualInc > 0 ? `BPM +${actualInc} (+3%)` : `MAX BPM (${MAX_BPM})`;
       itemBanner = { text: actualInc > 0 ? `SPEED UP +${actualInc} BPM` : `SPEED UP (MAX ${MAX_BPM})`, color: item.color, until: now + 2600 };
@@ -1213,6 +1226,9 @@
     } else if (item.id === 'SUDDEN') {
       suddenUntil = Math.max(now, suddenUntil) + 8000;
       itemBanner = { text: 'SUDDEN ATTACK', color: item.color, until: suddenUntil };
+    } else if (item.id === 'BABY_SCRATCH') {
+      babyScratchUntil = Math.max(now, babyScratchUntil) + 20000;
+      itemBanner = { text: 'BABY SCRATCH', color: item.color, until: babyScratchUntil };
     }
     const dur = 2100;
     itemCutin = {
@@ -1591,7 +1607,11 @@
           mvPhase += ds * 0.4;
         } else {
           const elapsed = (now - gameStartTime) / 1000;
-          currentBPM = Math.max(60, Math.min(MAX_BPM, MIN_BPM + Math.floor(elapsed / 5) - bpmOffset));
+          const bpmTick = Math.floor(elapsed / 5);
+          if (bpmTick > lastBpmTick) {
+            currentBPM = Math.min(MAX_BPM, currentBPM + (bpmTick - lastBpmTick));
+            lastBpmTick = bpmTick;
+          }
           noteSpeed = (currentBPM / 100) * 4;
           cueY += (targetCueY - cueY) * 0.8;
           if (shake > 0) shake *= 0.9;
@@ -1640,10 +1660,12 @@
             const n = notes[i];
             n.x -= noteSpeed * ds;
             if (!n.hit && !n.miss) {
-              if (autoNow && n.x <= JUDGE_X + 6 && n.x >= JUDGE_X - 24) {
-                n.hit = true;
-                hp = Math.min(MAX_HP, hp + 4);
-                applyJudge('COOL', 100, '#ffe033', false);
+              if (autoNow) {
+                if (n.x <= JUDGE_X + 10 && n.x >= JUDGE_X - 24) {
+                  n.hit = true;
+                  hp = Math.min(MAX_HP, hp + 4);
+                  applyJudge('COOL', 100, '#ffe033', false);
+                }
                 continue;
               }
               if (!n.isRemix && Math.abs(n.x - JUDGE_X) < 10 && Math.abs(n.y - cueY) < hitWin) {
@@ -2651,12 +2673,25 @@
 
       // Semi-transparent gradient dark glass note plate so full-stage MV shines through clearly
       const isAutoActive = now < autoPlayUntil;
+      let isBabyActive = false;
+      for (let i = notesStart; i < notes.length; i++) {
+        const bn = notes[i];
+        if (bn.isBaby && !bn.hit && !bn.miss && bn.x >= 0 && bn.x <= 400) {
+          isBabyActive = true;
+          break;
+        }
+      }
       ctx.save();
       const plateGrad = ctx.createLinearGradient(0, PLATE_TOP, 0, PLATE_TOP + PLATE_HEIGHT);
       if (isAutoActive) {
+        // AUTO PLAY has top priority over BABY SCRATCH
         plateGrad.addColorStop(0.0, 'rgba(65, 55, 14, 0.72)');
         plateGrad.addColorStop(0.5, 'rgba(88, 74, 18, 0.56)');
         plateGrad.addColorStop(1.0, 'rgba(65, 55, 14, 0.74)');
+      } else if (isBabyActive) {
+        plateGrad.addColorStop(0.0, 'rgba(58, 18, 74, 0.72)');
+        plateGrad.addColorStop(0.5, 'rgba(82, 26, 102, 0.56)');
+        plateGrad.addColorStop(1.0, 'rgba(58, 18, 74, 0.74)');
       } else {
         plateGrad.addColorStop(0.0, 'rgba(6, 10, 22, 0.72)');
         plateGrad.addColorStop(0.5, 'rgba(10, 14, 28, 0.56)');
@@ -2670,6 +2705,10 @@
         railGrad.addColorStop(0, 'rgba(255,224,51,0.72)');
         railGrad.addColorStop(0.5, 'rgba(255,250,180,0.78)');
         railGrad.addColorStop(1, 'rgba(255,224,51,0.72)');
+      } else if (isBabyActive) {
+        railGrad.addColorStop(0, 'rgba(232,121,249,0.72)');
+        railGrad.addColorStop(0.5, 'rgba(245,208,254,0.78)');
+        railGrad.addColorStop(1, 'rgba(232,121,249,0.72)');
       } else {
         railGrad.addColorStop(0, 'rgba(0,246,255,0.65)');
         railGrad.addColorStop(0.5, 'rgba(255,51,204,0.65)');
@@ -2687,7 +2726,8 @@
       if (now < smallNoteUntil) activeTags.push({ rem: smallNoteUntil - now, t: `SMALL NOTE x2 ${((smallNoteUntil - now) / 1000).toFixed(1)}s`, c: '#ff5e7e' });
       if (now < bigCueUntil)    activeTags.push({ rem: bigCueUntil - now,    t: `BIG CUE ${((bigCueUntil - now) / 1000).toFixed(1)}s`, c: '#39ff88' });
       if (now < smallCueUntil)  activeTags.push({ rem: smallCueUntil - now,  t: `SMALL CUE ${((smallCueUntil - now) / 1000).toFixed(1)}s`, c: '#ff8a00' });
-      if (now < suddenUntil)    activeTags.push({ rem: suddenUntil - now,    t: `SUDDEN ${((suddenUntil - now) / 1000).toFixed(1)}s`, c: '#ff4444' });
+      if (now < suddenUntil)       activeTags.push({ rem: suddenUntil - now,       t: `SUDDEN ${((suddenUntil - now) / 1000).toFixed(1)}s`, c: '#ff4444' });
+      if (now < babyScratchUntil)  activeTags.push({ rem: babyScratchUntil - now,  t: `BABY SCRATCH ${((babyScratchUntil - now) / 1000).toFixed(1)}s`, c: '#e879f9' });
       activeTags.sort((a, b) => a.rem - b.rem);
       if (activeTags.length === 0 && now < itemBanner.until) {
         activeTags.push({ rem: itemBanner.until - now, t: itemBanner.text, c: itemBanner.color });
@@ -3441,37 +3481,37 @@
         if (step === STEP.GAMEOVER) {
           const goEl = Math.min(1, (now - sceneTimer) / 900);
           const vig = ctx.createRadialGradient(200, 340, 40, 200, 340, 430);
-          vig.addColorStop(0, `rgba(90, 0, 24, ${0.55 + goEl * 0.25})`);
-          vig.addColorStop(1, 'rgba(4, 2, 8, 0.94)');
+          vig.addColorStop(0, `rgba(18, 36, 72, ${0.55 + goEl * 0.22})`);
+          vig.addColorStop(1, 'rgba(4, 6, 14, 0.92)');
           ctx.fillStyle = vig;
           ctx.fillRect(0, 0, 400, 700);
 
           // CRT scanlines
-          ctx.fillStyle = 'rgba(0,0,0,0.22)';
+          ctx.fillStyle = 'rgba(0,0,0,0.20)';
           for (let sy = 0; sy < 700; sy += 6) ctx.fillRect(0, sy, 400, 2);
 
-          // Horizontal warning tape bars
-          ctx.fillStyle = 'rgba(255, 30, 70, 0.28)';
-          ctx.fillRect(0, 290, 400, 4);
-          ctx.fillRect(0, 404, 400, 4);
+          // Horizontal neon accent bars
+          ctx.fillStyle = 'rgba(0, 230, 255, 0.35)';
+          ctx.fillRect(0, 290, 400, 3);
+          ctx.fillStyle = 'rgba(255, 102, 204, 0.35)';
+          ctx.fillRect(0, 404, 400, 3);
 
-          // Chromatic glitch STAGE FAILED text
-          const gx = (Math.random() < 0.28) ? (Math.random() - 0.5) * 10 : 0;
+          // Sleek chrome PLAY END display
           ctx.textAlign = 'center';
-          ctx.font = '900 46px "Barlow Condensed", "Arial Black", Impact, sans-serif';
+          ctx.font = '900 50px "Barlow Condensed", "Arial Black", Impact, sans-serif';
           const sfMaxW = 356;
-          ctx.fillStyle = 'rgba(0,246,255,0.65)';
-          ctx.fillText('STAGE FAILED', 200 - 3 + gx, 358, sfMaxW);
-          ctx.fillStyle = 'rgba(255,0,85,0.75)';
-          ctx.fillText('STAGE FAILED', 200 + 3 - gx, 358, sfMaxW);
-          ctx.shadowColor = '#ff1f44'; ctx.shadowBlur = 22;
-          ctx.fillStyle = '#fff5f7';
-          ctx.fillText('STAGE FAILED', 200, 358, sfMaxW);
+          ctx.fillStyle = 'rgba(0,246,255,0.45)';
+          ctx.fillText('PLAY END', 200 - 2, 358, sfMaxW);
+          ctx.fillStyle = 'rgba(255,80,190,0.45)';
+          ctx.fillText('PLAY END', 200 + 2, 358, sfMaxW);
+          ctx.shadowColor = '#00e5ff'; ctx.shadowBlur = 20;
+          ctx.fillStyle = '#f2fbff';
+          ctx.fillText('PLAY END', 200, 358, sfMaxW);
           ctx.shadowBlur = 0;
 
-          ctx.fillStyle = '#ff6b88';
+          ctx.fillStyle = '#8beeff';
           ctx.font = 'bold 13px "JetBrains Mono", monospace';
-          ctx.fillText('SIGNAL LOST  //  END OF SET', 200, 388);
+          ctx.fillText('END OF SET  //  THANKS FOR PLAYING', 200, 388);
         } else {
           ctx.fillStyle = 'rgba(0,0,0,0.58)';
           ctx.fillRect(0, 0, 400, 700);
