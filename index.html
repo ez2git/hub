@@ -237,6 +237,20 @@
   let spacePressed = false;
   let shake = 0;
   let scratchTouchId = null;
+  // Real Turntable Pad Engine v0.5
+  let scratchAccel = 1.0;
+  let scratchAccelStep = 0;
+  let scratchLastDir = 0;
+  let scratchMoveLog = [];
+  const SCRATCH_ACCEL_WINDOW = 80;
+  const SCRATCH_ACCEL_DIST = 36;
+  const SCRATCH_ACCEL_STEPS = 5;
+  const SCRATCH_ACCEL_MAX = 1.45;
+  const SCRATCH_REBOUND_PX = 4;
+  const SCRATCH_REBOUND_DELAY = 65;
+  let scratchReboundArmed = false;
+  let scratchReboundDir = 0;
+  let scratchLastMoveAt = 0;
   let remixBtnPressed = false;
   let lastFrameTime = Date.now();
   let lastTouchTime = 0;
@@ -568,6 +582,7 @@
   let bgmEls = { title: null, lobby: null, ingame1: null, ingame2: null, ingame3: null, ingame4: null, ingame5: null };
   let activeBgm = null;
   let bgmStatus = 'IDLE';
+  let lastBgmPlayTry = 0;
 
   function makeDomAudio(srcUrl, loop, vol) {
     const a = document.createElement('audio');
@@ -699,7 +714,8 @@
   }
 
   function ensureBgm() {
-    if (bgmEls.title && bgmEls.lobby && bgmEls.ingame1 && bgmEls.ingame7) return bgmEls;
+    const allIngameReady = INGAME_TRACKS.every((tr) => !!bgmEls[tr.key]);
+    if (bgmEls.title && bgmEls.lobby && allIngameReady) return bgmEls;
     try {
       if (!bgmEls.title) bgmEls.title = makeDomAudio('title_bgm.m4a', true, 0.72);
       if (!bgmEls.lobby) bgmEls.lobby = makeDomAudio('lobby_bgm.m4a', true, 0.66);
@@ -710,6 +726,14 @@
           el.addEventListener('ended', () => {
             if (!options.muted && scene === SCENE.INGAME && step !== STEP.GAMEOVER) {
               pickNextIngameTrack();
+              activeBgm = null;
+              if (step !== STEP.COUNTDOWN) syncBgm();
+            }
+          });
+          el.addEventListener('error', () => {
+            if (!options.muted && scene === SCENE.INGAME && step === STEP.PLAY) {
+              pickNextIngameTrack();
+              activeBgm = null;
               syncBgm();
             }
           });
@@ -751,8 +775,12 @@
     });
     const target = bgmEls[want];
     if (!target) return;
+    if (target.ended) {
+      try { target.currentTime = 0; } catch (e) {}
+    }
     activeBgm = want;
     if (target.paused) {
+      lastBgmPlayTry = Date.now();
       try {
         const p = target.play();
         if (p && typeof p.then === 'function') {
@@ -760,6 +788,7 @@
             bgmStatus = want.toUpperCase() + ':ON';
             audioReadyLabel = `BGM:${want.toUpperCase()}`;
           }).catch((err) => {
+            activeBgm = null;
             bgmStatus = 'BLK:' + (err && err.name ? err.name : 'NO');
             audioReadyLabel = bgmStatus;
           });
@@ -767,6 +796,7 @@
           bgmStatus = want.toUpperCase() + ':ON';
         }
       } catch (e) {
+        activeBgm = null;
         bgmStatus = 'ERR:' + (e && e.name ? e.name : 'PLAY');
       }
     }
@@ -1077,6 +1107,13 @@
     scratchTouchId = null;
     dragging = false;
     remixBtnPressed = false;
+    scratchAccel = 1.0;
+    scratchAccelStep = 0;
+    scratchLastDir = 0;
+    scratchMoveLog = [];
+    scratchReboundArmed = false;
+    scratchReboundDir = 0;
+    scratchLastMoveAt = 0;
     grooveLastBeat = 0;
     groovePulse = 0;
     mvPhase = 0;
@@ -1416,12 +1453,62 @@
     }
   }
 
+  function fireScratchRebound() {
+    if (!scratchReboundArmed || scratchReboundDir === 0) return;
+    const edgeMargin = GAP * 0.5;
+    const minMidY = START_Y + edgeMargin;
+    const maxMidY = START_Y + (GRID - 1) * GAP - edgeMargin;
+    if (targetCueY > minMidY && targetCueY < maxMidY) {
+      targetCueY = Math.max(START_Y, Math.min(START_Y + (GRID - 1) * GAP, targetCueY - scratchReboundDir * SCRATCH_REBOUND_PX));
+    }
+    scratchReboundArmed = false;
+    scratchReboundDir = 0;
+    scratchAccel = 1.0;
+    scratchAccelStep = 0;
+    scratchMoveLog = [];
+  }
+
+  function applyScratchDelta(delta) {
+    if (delta === 0) return;
+    const now = Date.now();
+    const dir = delta > 0 ? 1 : -1;
+    if (scratchLastDir !== 0 && dir !== scratchLastDir) {
+      scratchAccel = 1.0;
+      scratchAccelStep = 0;
+      scratchMoveLog = [];
+      scratchReboundArmed = false;
+      scratchReboundDir = 0;
+    }
+    scratchLastDir = dir;
+    scratchLastMoveAt = now;
+    scratchMoveLog.push({ t: now, d: Math.abs(delta) });
+    let windowDist = 0;
+    const cutoff = now - SCRATCH_ACCEL_WINDOW;
+    while (scratchMoveLog.length > 0 && scratchMoveLog[0].t < cutoff) {
+      scratchMoveLog.shift();
+    }
+    for (let i = 0; i < scratchMoveLog.length; i++) {
+      windowDist += scratchMoveLog[i].d;
+    }
+    if (windowDist >= SCRATCH_ACCEL_DIST) {
+      scratchAccelStep = Math.min(SCRATCH_ACCEL_STEPS, scratchAccelStep + 1);
+      const t = scratchAccelStep / SCRATCH_ACCEL_STEPS;
+      scratchAccel = 1.0 + (SCRATCH_ACCEL_MAX - 1.0) * (t * t);
+      scratchReboundArmed = true;
+      scratchReboundDir = dir;
+    } else {
+      scratchAccel = 1.0;
+      scratchAccelStep = 0;
+    }
+    targetCueY = Math.max(START_Y, Math.min(START_Y + (GRID - 1) * GAP, targetCueY + delta * SENSITIVITY * scratchAccel));
+    wheelA += delta * 0.05;
+  }
+
   window.addEventListener('mousemove', (e) => {
     pointerPos = toLogical(e.clientX, e.clientY);
     if (inputMode === 'PC' && dragging && scene === SCENE.INGAME && step === STEP.PLAY) {
       const delta = (e.clientY - lastY) / gameScale;
-      targetCueY = Math.max(START_Y, Math.min(START_Y + (GRID - 1) * GAP, targetCueY + delta * SENSITIVITY));
-      wheelA += delta * 0.05;
+      applyScratchDelta(delta);
       lastY = e.clientY;
     }
   });
@@ -1433,8 +1520,13 @@
 
   window.addEventListener('mouseup', () => {
     if (inputMode === 'PC') {
+      fireScratchRebound();
       dragging = false;
       remixBtnPressed = false;
+      scratchAccel = 1.0;
+      scratchAccelStep = 0;
+      scratchLastDir = 0;
+      scratchMoveLog = [];
     }
   });
 
@@ -1474,7 +1566,7 @@
   canvas.addEventListener('touchstart', (e) => {
     lastTouchTime = Date.now();
     e.preventDefault();
-    if (scene === SCENE.TITLE || scene === SCENE.CI) ensureBgm(); else unlockAudio();
+    if (scene === SCENE.TITLE || scene === SCENE.CI) ensureBgm(); else { unlockAudio(); if (!options.muted && scene === SCENE.INGAME && step === STEP.PLAY) { const _cur = bgmEls[INGAME_TRACKS[currentIngameIdx].key]; if (!_cur || _cur.paused) syncBgm(); } }
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
       const pos = toLogical(t.clientX, t.clientY);
@@ -1531,8 +1623,7 @@
         const t = e.changedTouches[i];
         if (t.identifier === scratchTouchId) {
           const delta = (t.clientY - lastY) / gameScale;
-          targetCueY = Math.max(START_Y, Math.min(START_Y + (GRID - 1) * GAP, targetCueY + delta * SENSITIVITY));
-          wheelA += delta * 0.05;
+          applyScratchDelta(delta);
           lastY = t.clientY;
           break;
         }
@@ -1546,8 +1637,13 @@
     if (inputMode !== 'MOBILE') return;
     for (let i = 0; i < e.changedTouches.length; i++) {
       if (e.changedTouches[i].identifier === scratchTouchId) {
+        fireScratchRebound();
         dragging = false;
         scratchTouchId = null;
+        scratchAccel = 1.0;
+        scratchAccelStep = 0;
+        scratchLastDir = 0;
+        scratchMoveLog = [];
       }
     }
     remixBtnPressed = false;
@@ -1558,6 +1654,13 @@
     scratchTouchId = null;
     remixBtnPressed = false;
     spacePressed = false;
+    scratchAccel = 1.0;
+    scratchAccelStep = 0;
+    scratchLastDir = 0;
+    scratchMoveLog = [];
+    scratchReboundArmed = false;
+    scratchReboundDir = 0;
+    scratchLastMoveAt = 0;
   }
 
   canvas.addEventListener('touchcancel', (e) => {
@@ -1643,6 +1746,9 @@
             lastBpmTick = bpmTick;
           }
           noteSpeed = (currentBPM / 100) * 4;
+          if (scratchReboundArmed && now - scratchLastMoveAt >= SCRATCH_REBOUND_DELAY) {
+            fireScratchRebound();
+          }
           cueY += (targetCueY - cueY) * 0.8;
           if (shake > 0) shake *= 0.9;
           if (comboScale > 1) comboScale = Math.max(1, comboScale - 0.05 * ds);
@@ -1776,7 +1882,13 @@
     }
 
     const _want = desiredBgm();
-    if (_want !== activeBgm && audioUnlocked) syncBgm();
+    if (audioUnlocked && _want) {
+      const _el = bgmEls[_want];
+      const _needRetry = (!_el || _el.paused) && (now - lastBgmPlayTry > 900);
+      if (_want !== activeBgm || _needRetry) syncBgm();
+    } else if (_want !== activeBgm && audioUnlocked) {
+      syncBgm();
+    }
 
     const bgmBtn = document.getElementById('bgm-btn');
     if (bgmBtn) {
