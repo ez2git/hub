@@ -39,7 +39,7 @@
   </style>
 </head>
 <body>
-<div id="version-tag">VER 2.0</div>
+<div id="version-tag">VER 2.5</div>
 <button id="bgm-btn" type="button" style="position:fixed;top:calc(8px + env(safe-area-inset-top));left:10px;z-index:25;background:rgba(0,255,255,0.18);color:#0ff;border:1px solid #0aa;border-radius:14px;padding:6px 12px;font-size:11px;font-weight:700;touch-action:manipulation;-webkit-tap-highlight-color:transparent;">▶ BGM ON</button>
 <canvas id="gameCanvas"></canvas>
 <script>
@@ -102,7 +102,17 @@
   const REMIX_BTN = { x: 320, y: 520, r: 72, hitR: 87, color: '#f04' };
   const PAUSE_BTN = { x: 150, y: 8, w: 100, h: 26 };
   const MUTE_BTN = { x: 10, y: 50, w: 64, h: 24 };
-  const MV_PATTERNS = 13;
+  const MV_PATTERNS = 17;
+  const MV_VISUALIZER_IDS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15];
+  function pickRandomMv(exclude) {
+    if (Math.random() < 0.30) {
+      const stories = [12, 16];
+      const opts = stories.filter((s) => s !== exclude);
+      return opts.length ? opts[Math.floor(Math.random() * opts.length)] : stories[0];
+    }
+    const opts = MV_VISUALIZER_IDS.filter((v) => v !== exclude);
+    return opts[Math.floor(Math.random() * opts.length)];
+  }
   const MV_DURATION = 4500;
   const RECORD_KEY = 'groovidj_records';
 
@@ -115,7 +125,7 @@
   // ── Game state ───────────────────────────────────────────────────
   // ── Photorealistic Art Assets ────────────────────────────────────
   const artAssets = {};
-  ['bg_title.jpg', 'bg_lobby.jpg', 'bg_ingame.jpg', 'turntable.png', 'mv_story_1.jpg', 'mv_story_2.jpg', 'mv_story_3.jpg', 'mv_story_4.jpg', 'logo_main.png'].forEach((fname) => {
+  ['bg_title.jpg', 'bg_lobby.jpg', 'bg_ingame.jpg', 'turntable.png', 'mv_story_1.jpg', 'mv_story_2.jpg', 'mv_story_3.jpg', 'mv_story_4.jpg', 'mv_club_1.jpg', 'mv_club_2.jpg', 'mv_club_3.jpg', 'mv_club_4.jpg', 'mv_club_5.jpg', 'mv_club_6.jpg', 'logo_main.png'].forEach((fname) => {
     const img = new Image();
     img.src = fname;
     artAssets[fname] = img;
@@ -241,7 +251,7 @@
     reversePlay: false,
     reverseControl: false,
     muted: false,
-    keySfx: true,
+    keySfx: false,
     remixSfx: true
   };
 
@@ -265,6 +275,53 @@
   let countMiss = 0;
   let countRemixSuccess = 0;
   let countLineCombo = 0;
+
+  // ── Item System (Buffs + Debuffs, Mystery Roll) ────────────────
+  const ITEM_DEFS = [
+    // Buffs
+    { id: 'MISS_GUARD', label: 'MISS GUARD +3',   cutin: '미스 가드 +3!', sub: '3 MISS BLOCKED',       short: 'GUARD', color: '#00e5ff', icon: '🛡', debuff: false },
+    { id: 'AUTO_PLAY',  label: 'AUTO PLAY',       cutin: '오토 플레이!',  sub: '5s FULL AUTO',         short: 'AUTO',  color: '#ffe033', icon: '⚡', debuff: false },
+    { id: 'BIG_NOTE',   label: 'BIG NOTE x2',     cutin: '빅 노트!',      sub: 'SIZE x2 · SCORE x2',   short: 'BIG N', color: '#ff66cc', icon: '●', debuff: false },
+    { id: 'BIG_CUE',    label: 'BIG CUE +50%',    cutin: '빅 큐!',        sub: 'CUE & JUDGE +50%',     short: 'BIG C', color: '#39ff88', icon: '▮', debuff: false },
+    { id: 'SPEED_DOWN', label: 'SPEED DOWN -5%',  cutin: '스피드 다운!',  sub: 'BPM -5%',              short: 'SLOW',  color: '#4da6ff', icon: '▼', debuff: false },
+    // Debuffs
+    { id: 'SMALL_NOTE', label: 'SMALL NOTE x2',   cutin: '스몰 노트!',    sub: 'SIZE -50% · SCORE x2', short: 'SML N', color: '#ff5e7e', icon: '•', debuff: true },
+    { id: 'SMALL_CUE',  label: 'SMALL CUE -40%',  cutin: '스몰 큐!',      sub: 'CUE & JUDGE -40%',     short: 'SML C', color: '#ff8a00', icon: '▪', debuff: true },
+    { id: 'SPEED_UP',   label: 'SPEED UP +3%',    cutin: '스피드 업!',    sub: 'BPM +3%',              short: 'FAST',  color: '#ff3355', icon: '▲', debuff: true },
+    { id: 'SUDDEN',     label: 'SUDDEN ATTACK',   cutin: '서든 어택!',    sub: '8s 30% COVER',         short: 'SHLD',  color: '#ff4444', icon: '▓', debuff: true }
+  ];
+  function pickRandomItem() {
+    return ITEM_DEFS[Math.floor(Math.random() * ITEM_DEFS.length)];
+  }
+  function getCueScale(now) {
+    if (now < bigCueUntil) return 1.5;
+    if (now < smallCueUntil) return 0.6;
+    return 1.0;
+  }
+  function getNoteRadius(now) {
+    if (now < bigNoteUntil) return 20;
+    if (now < smallNoteUntil) return 5;
+    return 10;
+  }
+  function getNoteScoreMult(now) {
+    return (now < bigNoteUntil || now < smallNoteUntil) ? 2 : 1;
+  }
+  let itemGauge = 0;
+  let itemGaugeTarget = 5;
+  let missGuardCount = 0;
+  let autoPlayUntil = 0;
+  let bigNoteUntil = 0;
+  let smallNoteUntil = 0;
+  let bigCueUntil = 0;
+  let smallCueUntil = 0;
+  let suddenUntil = 0;
+  let itemBanner = { text: '', color: '#fff', until: 0 };
+  let itemFlash = { color: '#fff', start: 0, until: 0 };
+  let itemCutin = { text: '', sub: '', icon: '', color: '#fff', debuff: false, start: 0, dur: 2100, until: 0 };
+  let lastRolledItem = { icon: '', color: '#fff', until: 0 };
+  let itemGaugeHitAt = 0;
+  let bpmFlash = { color: '#5cf6ff', text: '', until: 0 };
+  let bpmOffset = 0;
 
   let playRecords = [];
   try {
@@ -499,7 +556,10 @@
     { key: 'ingame4', file: 'ingame_bgm_4.m4a', label: 'BASS HOUSE 124' },
     { key: 'ingame5', file: 'ingame_bgm_5.m4a', label: 'HAPPY RAVE 142' },
     { key: 'ingame6', file: 'ingame_bgm_6.m4a', label: 'FUTURE BASS 130' },
-    { key: 'ingame7', file: 'ingame_bgm_7.m4a', label: 'CYBER HARDSTYLE 150' }
+    { key: 'ingame7', file: 'ingame_bgm_7.m4a', label: 'CYBER HARDSTYLE 150' },
+    { key: 'ingame8', file: 'ingame_bgm_8.m4a', label: 'STARLIGHT POP 128' },
+    { key: 'ingame9', file: 'ingame_bgm_9.m4a', label: 'NEON GROOVE 134' },
+    { key: 'ingame10', file: 'ingame_bgm_10.m4a', label: 'MIDNIGHT CLUB 140' }
   ];
   let currentIngameIdx = 0;
   let lastIngameIdx = -1;
@@ -749,7 +809,7 @@
   }
 
   function unlockAudio() {
-    try { _getWebAudioCtx(); } catch (e) {}
+    if (_useWebAudioSynth) { try { _getWebAudioCtx(); } catch (e) {} }
     setPlaybackSession();
     audioUnlocked = true;
     ensureWavBank();
@@ -757,7 +817,14 @@
     syncBgm();
   }
 
-  // ── Original Web Audio API Synth Engine (zero-latency keysounds) ──
+  // ── Hybrid Audio Engine ──────────────────────────────────────────
+  // PC / Android / Mobile Safari / Chrome → Original Web Audio API Synth (zero-latency!)
+  // iOS WKWebView (Pickle app)           → Key SFX OFF default + lightweight .m4a fallback
+  const _ua = navigator.userAgent || '';
+  const _isIOS = /iPhone|iPad|iPod/i.test(_ua);
+  const _isIOSWebView = _isIOS && !/Safari/i.test(_ua);
+  const _useWebAudioSynth = !_isIOSWebView;
+
   const _COOL_NOTES = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25];
   const _GOOD_NOTES = [196.00, 220.00, 246.94, 261.63, 293.66, 329.63];
   const _REMIX_ARPS = [440.00, 523.25, 587.33, 659.25];
@@ -779,8 +846,13 @@
     return _webAudioCtx;
   }
 
-  function playSound(type) {
-    if (options.muted || (type === 'remix' ? !options.remixSfx : !options.keySfx)) return;
+  // Enable full zero-latency Web Audio keysounds automatically outside iOS WKWebView!
+  if (_useWebAudioSynth && typeof options === 'object') {
+    options.keySfx = true;
+    options.remixSfx = true;
+  }
+
+  function _playWebSynth(type) {
     try {
       const ac = _getWebAudioCtx();
       if (!ac) return;
@@ -796,7 +868,6 @@
         g.gain.linearRampToValueAtTime(0.38, t0 + 0.01);
         g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.22);
         o.start(t0); o.stop(t0 + 0.22);
-
         const o2 = ac.createOscillator(), g2 = ac.createGain();
         o2.connect(g2); g2.connect(ac.destination);
         o2.type = 'triangle';
@@ -852,6 +923,43 @@
     } catch (e) {}
   }
 
+  function playSound(type) {
+    if (options.muted || (type === 'remix' ? !options.remixSfx : !options.keySfx)) return;
+    if (_useWebAudioSynth) {
+      _playWebSynth(type);
+      return;
+    }
+    const now = Date.now();
+    // iOS WKWebView fallback: brief safety gap prevents double-triggering inside same AVPlayer IPC window
+    if (now - lastSfxAt < 90) return;
+    lastSfxAt = now;
+
+    const pool = ensureWavBank();
+    const list = pool[type];
+    if (!list || !list.length) return;
+
+    let pick = Math.floor(Math.random() * list.length);
+    if (list.length > 1 && pick === sfxCursor[type]) {
+      pick = (pick + 1 + Math.floor(Math.random() * (list.length - 1))) % list.length;
+    }
+    sfxCursor[type] = pick;
+    const el = list[pick];
+
+    // Strict monophonic choke: stop previous SFX voice before starting the new one
+    setTimeout(() => {
+      try {
+        if (activeSfxEl && activeSfxEl !== el && !activeSfxEl.paused) {
+          activeSfxEl.pause();
+          activeSfxEl.currentTime = 0;
+        }
+        activeSfxEl = el;
+        if (el.currentTime > 0.02 || el.ended) el.currentTime = 0;
+        const p = el.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch (e) {}
+    }, 0);
+  }
+
   // ── Pause / Setting flow ─────────────────────────────────────────
   function enterPause() {
     if (step !== STEP.PLAY) return;
@@ -872,12 +980,28 @@
       scene = SCENE.MODE;
       return;
     }
-    gameStartTime += Date.now() - pauseStartTime;
-    lastFrameTime = Date.now();
+    const now = Date.now();
+    const delta = now - pauseStartTime;
+    gameStartTime += delta;
+    if (autoPlayUntil > pauseStartTime) autoPlayUntil += delta;
+    if (bigNoteUntil > pauseStartTime) bigNoteUntil += delta;
+    if (smallNoteUntil > pauseStartTime) smallNoteUntil += delta;
+    if (bigCueUntil > pauseStartTime) bigCueUntil += delta;
+    if (smallCueUntil > pauseStartTime) smallCueUntil += delta;
+    if (suddenUntil > pauseStartTime) suddenUntil += delta;
+    if (itemBanner.until > pauseStartTime) itemBanner.until += delta;
+    if (itemFlash.until > pauseStartTime) { itemFlash.start += delta; itemFlash.until += delta; }
+    if (itemCutin.until > pauseStartTime) { itemCutin.start += delta; itemCutin.until += delta; }
+    if (lastRolledItem.until > pauseStartTime) lastRolledItem.until += delta;
+    if (itemGaugeHitAt > 0) itemGaugeHitAt += delta;
+    if (bpmFlash.until > pauseStartTime) bpmFlash.until += delta;
+    if (judgeTxt.e > pauseStartTime) judgeTxt.e += delta;
+    if (remixTxt.e > pauseStartTime) remixTxt.e += delta;
+    lastFrameTime = now;
     scene = SCENE.INGAME;
     step = STEP.COUNTDOWN;
     countdownVal = 3;
-    countdownTimer = Date.now();
+    countdownTimer = now;
   }
 
   function exitToMode() {
@@ -953,10 +1077,26 @@
     grooveLastBeat = 0;
     groovePulse = 0;
     mvPhase = 0;
-    mvPattern = (Math.random() < 0.25) ? 12 : Math.floor(Math.random() * 12);
+    mvPattern = pickRandomMv(-1);
     mvTimer = Date.now();
     judgeTxt = { t: '', c: '', e: 0 };
     remixTxt = { t: '', c: '', e: 0 };
+    itemGauge = 0;
+    itemGaugeTarget = 5;
+    missGuardCount = 0;
+    autoPlayUntil = 0;
+    bigNoteUntil = 0;
+    smallNoteUntil = 0;
+    bigCueUntil = 0;
+    smallCueUntil = 0;
+    suddenUntil = 0;
+    itemBanner = { text: '', color: '#fff', until: 0 };
+    itemFlash = { color: '#fff', start: 0, until: 0 };
+    itemCutin = { text: '', sub: '', icon: '', color: '#fff', debuff: false, start: 0, dur: 2100, until: 0 };
+    lastRolledItem = { icon: '', color: '#fff', until: 0 };
+    itemGaugeHitAt = 0;
+    bpmFlash = { color: '#5cf6ff', text: '', until: 0 };
+    bpmOffset = 0;
   }
 
   function recordResult() {
@@ -985,6 +1125,7 @@
   }
 
   function createPattern(startX) {
+    const isAutoSpawn = Date.now() < autoPlayUntil;
     const prob = Math.random();
     if (prob < 0.15) {
       const s = BAR_WIDTH / 16;
@@ -998,7 +1139,7 @@
           lane = Math.random() < 0.5 ? 0 : 4;
           centerUsed = false;
         }
-        notes.push({ x: startX + i * s, y: START_Y + lane * GAP, isRemix: Math.random() < 0.05, hit: false, miss: false });
+        notes.push({ x: startX + i * s, y: START_Y + lane * GAP, isRemix: Math.random() < 0.05, hit: false, miss: false, isAuto: isAutoSpawn });
       }
     } else if (prob < 0.25) {
       const l1 = Math.floor(Math.random() * GRID);
@@ -1006,13 +1147,13 @@
       do { l2 = Math.floor(Math.random() * GRID); } while (l2 === l1);
       const s = BAR_WIDTH / 16;
       for (let i = 0; i < 16; i++) {
-        notes.push({ x: startX + i * s, y: START_Y + (i % 2 === 0 ? l1 : l2) * GAP, isRemix: Math.random() < 0.05, hit: false, miss: false });
+        notes.push({ x: startX + i * s, y: START_Y + (i % 2 === 0 ? l1 : l2) * GAP, isRemix: Math.random() < 0.05, hit: false, miss: false, isAuto: isAutoSpawn });
       }
     } else {
       const s = BAR_WIDTH / STEPS_PER_BAR;
       for (let i = 0; i < STEPS_PER_BAR; i++) {
         if (Math.random() < 0.3) {
-          notes.push({ x: startX + i * s, y: START_Y + Math.floor(Math.random() * GRID) * GAP, isRemix: Math.random() < 0.15, hit: false, miss: false });
+          notes.push({ x: startX + i * s, y: START_Y + Math.floor(Math.random() * GRID) * GAP, isRemix: Math.random() < 0.15, hit: false, miss: false, isAuto: isAutoSpawn });
         }
       }
     }
@@ -1025,39 +1166,115 @@
     }
   }
 
+  function activateItem(item, now) {
+    itemFlash = { color: item.color, start: now, until: now + 450 };
+    itemBanner = { text: item.label, color: item.color, until: now + 2600 };
+    lastRolledItem = { icon: item.icon, color: item.color, until: now + 1500 };
+    let cutinSub = item.sub;
+    if (item.id === 'MISS_GUARD') {
+      missGuardCount += 3;
+    } else if (item.id === 'AUTO_PLAY') {
+      autoPlayUntil = Math.max(now, autoPlayUntil) + 5000;
+      itemBanner = { text: 'AUTO PLAY', color: item.color, until: autoPlayUntil };
+    } else if (item.id === 'BIG_NOTE') {
+      smallNoteUntil = 0;
+      bigNoteUntil = Math.max(now, bigNoteUntil) + 10000;
+      itemBanner = { text: 'BIG NOTE x2', color: item.color, until: bigNoteUntil };
+    } else if (item.id === 'SMALL_NOTE') {
+      bigNoteUntil = 0;
+      smallNoteUntil = Math.max(now, smallNoteUntil) + 10000;
+      itemBanner = { text: 'SMALL NOTE x2', color: item.color, until: smallNoteUntil };
+    } else if (item.id === 'BIG_CUE') {
+      smallCueUntil = 0;
+      bigCueUntil = Math.max(now, bigCueUntil) + 10000;
+      itemBanner = { text: 'BIG CUE +50%', color: item.color, until: bigCueUntil };
+    } else if (item.id === 'SMALL_CUE') {
+      bigCueUntil = 0;
+      smallCueUntil = Math.max(now, smallCueUntil) + 10000;
+      itemBanner = { text: 'SMALL CUE -40%', color: item.color, until: smallCueUntil };
+    } else if (item.id === 'SPEED_DOWN') {
+      const dec = Math.max(1, Math.round(currentBPM * 0.05));
+      const newBPM = Math.max(60, currentBPM - dec);
+      const actualDec = currentBPM - newBPM;
+      bpmOffset += actualDec;
+      currentBPM = newBPM;
+      cutinSub = actualDec > 0 ? `BPM -${actualDec} (-5%)` : 'MIN BPM (60)';
+      itemBanner = { text: actualDec > 0 ? `SPEED DOWN -${actualDec} BPM` : 'SPEED DOWN (MIN 60)', color: item.color, until: now + 2600 };
+      bpmFlash = { color: '#4da6ff', text: actualDec > 0 ? `(-${actualDec})` : '(MIN)', until: now + 2600 };
+    } else if (item.id === 'SPEED_UP') {
+      const inc = Math.max(1, Math.round(currentBPM * 0.03));
+      const newBPM = Math.min(MAX_BPM, currentBPM + inc);
+      const actualInc = newBPM - currentBPM;
+      bpmOffset -= actualInc;
+      currentBPM = newBPM;
+      cutinSub = actualInc > 0 ? `BPM +${actualInc} (+3%)` : `MAX BPM (${MAX_BPM})`;
+      itemBanner = { text: actualInc > 0 ? `SPEED UP +${actualInc} BPM` : `SPEED UP (MAX ${MAX_BPM})`, color: item.color, until: now + 2600 };
+      bpmFlash = { color: '#ff4466', text: actualInc > 0 ? `(+${actualInc})` : '(MAX)', until: now + 2600 };
+    } else if (item.id === 'SUDDEN') {
+      suddenUntil = Math.max(now, suddenUntil) + 8000;
+      itemBanner = { text: 'SUDDEN ATTACK', color: item.color, until: suddenUntil };
+    }
+    const dur = 2100;
+    itemCutin = {
+      text: item.cutin,
+      sub: cutinSub,
+      icon: item.icon,
+      color: item.color,
+      debuff: !!item.debuff,
+      start: now,
+      dur,
+      until: now + dur
+    };
+    itemGauge = 0;
+    itemGaugeTarget += 1;
+  }
+
+  function advanceItemGauge(now) {
+    itemGauge++;
+    itemGaugeHitAt = now;
+    if (itemGauge >= itemGaugeTarget) {
+      activateItem(pickRandomItem(), now);
+    }
+  }
+
   function applyJudge(msg, pts, color, isRemix) {
-    score += isRemix ? pts * 2 : pts;
+    const now = Date.now();
+    const noteMult = getNoteScoreMult(now);
+    score += (isRemix ? pts * 2 : pts) * noteMult;
     combo += isRemix ? 2 : 1;
     if (combo > maxCombo) maxCombo = combo;
     comboScale = 1.6;
-    judgeTxt = { t: msg, c: color, e: Date.now() + 800 };
+    judgeTxt = { t: msg, c: color, e: now + 800 };
     if (msg === 'COOL') {
       countCool++;
       if (!isRemix) playSound('cool');
-    } else if (msg === 'GOOD') {
+    } else if (msg === 'GOOD' || msg === 'AUTO') {
       countGood++;
       playSound('good');
     }
     const vx = getVisualJudgeX();
     if (isRemix) {
       countRemixSuccess++;
-      remixTxt = { t: 'REMIX!', c: 'FLASH', e: Date.now() + 1000 };
+      remixTxt = { t: 'REMIX!', c: 'FLASH', e: now + 1000 };
       shake = 15;
+      advanceItemGauge(now);
     }
     spawnSparks(vx, cueY);
-    fx.push({ x: vx, y: cueY, c: color, s: Date.now() });
+    fx.push({ x: vx, y: cueY, c: color, s: now });
   }
 
   function checkRemixHit() {
-    const flash = ['#ff0', '#f00', '#00f', '#a0f', '#fff'][Math.floor(Date.now() / 40) % 5];
+    const now = Date.now();
+    const cueHalfRemix = Math.round(40 * getCueScale(now));
+    const flash = ['#ff0', '#f00', '#00f', '#a0f', '#fff'][Math.floor(now / 40) % 5];
     for (let i = notesStart; i < notes.length; i++) {
       const n = notes[i];
-      if (n.isRemix && !n.hit && !n.miss && Math.abs(n.x - JUDGE_X) < 35 && Math.abs(n.y - cueY) < 40) {
+      if (n.isRemix && !n.hit && !n.miss && Math.abs(n.x - JUDGE_X) < 35 && Math.abs(n.y - cueY) < cueHalfRemix) {
         n.hit = true;
         hp = Math.min(MAX_HP, hp + 10);
         playSound('remix');
         applyJudge('COOL', 300, flash, true);
-        remixHitFx.push({ x: getVisualJudgeX(), y: cueY, e: Date.now() + 600 });
+        remixHitFx.push({ x: getVisualJudgeX(), y: cueY, e: now + 600 });
         return true;
       }
     }
@@ -1066,6 +1283,11 @@
 
   function handleRemixAction() {
     if (!checkRemixHit()) {
+      if (missGuardCount > 0) {
+        missGuardCount--;
+        applyJudge('AUTO', 100, '#00e5ff', false);
+        return;
+      }
       score = Math.max(0, score - 400);
       hp = Math.max(0, hp - 90);
       shake = 8;
@@ -1153,7 +1375,7 @@
       if (hitRect(pos, PAUSE_BTN)) { enterPause(); return; }
       if (hitRect(pos, MUTE_BTN)) {
         options.remixSfx = !options.remixSfx;
-        options.keySfx = options.remixSfx;
+        if (_useWebAudioSynth) options.keySfx = options.remixSfx;
         if (!options.remixSfx && activeSfxEl) {
           try { activeSfxEl.pause(); activeSfxEl.currentTime = 0; } catch (e) {}
           activeSfxEl = null;
@@ -1246,7 +1468,7 @@
         if (hitRect(pos, PAUSE_BTN)) { enterPause(); break; }
         if (hitRect(pos, MUTE_BTN)) {
           options.remixSfx = !options.remixSfx;
-        options.keySfx = options.remixSfx;
+        if (_useWebAudioSynth) options.keySfx = options.remixSfx;
           if (!options.remixSfx && activeSfxEl) {
             try { activeSfxEl.pause(); activeSfxEl.currentTime = 0; } catch (e) {}
             activeSfxEl = null;
@@ -1369,7 +1591,7 @@
           mvPhase += ds * 0.4;
         } else {
           const elapsed = (now - gameStartTime) / 1000;
-          currentBPM = Math.min(MAX_BPM, MIN_BPM + Math.floor(elapsed / 5));
+          currentBPM = Math.max(60, Math.min(MAX_BPM, MIN_BPM + Math.floor(elapsed / 5) - bpmOffset));
           noteSpeed = (currentBPM / 100) * 4;
           cueY += (targetCueY - cueY) * 0.8;
           if (shake > 0) shake *= 0.9;
@@ -1383,11 +1605,10 @@
           if (groovePulse > 0) groovePulse = Math.max(0, groovePulse - 0.1 * ds);
 
           mvPhase += ds * 0.7;
-          const activeMvDur = (mvPattern === 12) ? 14000 : MV_DURATION;
+          const activeMvDur = (mvPattern === 12) ? 14000 : ((mvPattern === 16) ? 18000 : MV_DURATION);
           if (now - mvTimer > activeMvDur) {
             mvTimer = now;
-            let nextMv = (Math.random() < 0.25 && mvPattern !== 12) ? 12 : Math.floor(Math.random() * 12);
-            mvPattern = nextMv;
+            mvPattern = pickRandomMv(mvPattern);
           }
 
           if (lastPatternX < 1200) createPattern(lastPatternX);
@@ -1409,23 +1630,41 @@
             }
           }
 
+          const cueScale = getCueScale(now);
+          const hitWin = 25 * cueScale;
+          const coolWin = 10 * cueScale;
+          const lineWin = 22 * cueScale;
+          const autoNow = now < autoPlayUntil;
+
           for (let i = notesStart; i < nLen; i++) {
             const n = notes[i];
             n.x -= noteSpeed * ds;
             if (!n.hit && !n.miss) {
-              if (!n.isRemix && Math.abs(n.x - JUDGE_X) < 10 && Math.abs(n.y - cueY) < 25) {
+              if (autoNow && n.x <= JUDGE_X + 6 && n.x >= JUDGE_X - 24) {
                 n.hit = true;
                 hp = Math.min(MAX_HP, hp + 4);
-                applyJudge(Math.abs(n.y - cueY) < 10 ? 'COOL' : 'GOOD', 100, '#0ff', false);
+                applyJudge('COOL', 100, '#ffe033', false);
+                continue;
+              }
+              if (!n.isRemix && Math.abs(n.x - JUDGE_X) < 10 && Math.abs(n.y - cueY) < hitWin) {
+                n.hit = true;
+                hp = Math.min(MAX_HP, hp + 4);
+                applyJudge(Math.abs(n.y - cueY) < coolWin ? 'COOL' : 'GOOD', 100, '#0ff', false);
               }
               if (n.x < JUDGE_X - 25) {
-                n.miss = true;
-                countMiss++;
-                combo = 0;
-                hp = Math.max(0, hp - 46);
-                playSound('miss');
-                judgeTxt = { t: 'MISS', c: '#f00', e: now + 600 };
-                if (n.isRemix) remixTxt = { t: 'REMIX FAIL', c: '#f00', e: now + 1000 };
+                if (missGuardCount > 0) {
+                  missGuardCount--;
+                  n.hit = true;
+                  applyJudge('AUTO', 100, '#00e5ff', false);
+                } else {
+                  n.miss = true;
+                  countMiss++;
+                  combo = 0;
+                  hp = Math.max(0, hp - 46);
+                  playSound('miss');
+                  judgeTxt = { t: 'MISS', c: '#f00', e: now + 600 };
+                  if (n.isRemix) remixTxt = { t: 'REMIX FAIL', c: '#f00', e: now + 1000 };
+                }
               }
             }
             if (i < nLen - 1) {
@@ -1433,8 +1672,8 @@
               if (JUDGE_X >= n.x && JUDGE_X <= n2.x && n2.x !== n.x) {
                 const ratio = (JUDGE_X - n.x) / (n2.x - n.x);
                 const ly = n.y + (n2.y - n.y) * ratio;
-                if (Math.abs(ly - cueY) < 22) {
-                  score += 2;
+                if (Math.abs(ly - cueY) < lineWin) {
+                  score += 2; // Line combo always excluded from big/small note x2 bonus
                   lineComboCount++;
                   if (lineComboCount % 6 === 0) {
                     combo++;
@@ -1746,6 +1985,115 @@
       ctx.fillRect(0, aY, 400, aH);
       if (bp > 0.7) {
         ctx.fillStyle = `rgba(255, 255, 255, ${(bp - 0.7) * 0.18})`;
+        ctx.fillRect(0, aY, 400, aH);
+      }
+
+    } else if (pat === 13) {
+      // 13: Neon Prism Rings (rotating 3D diamond tunnel)
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 10; i++) {
+        const prog = ((ph * 0.45 + i / 10) % 1);
+        const r = 18 + Math.pow(prog, 1.7) * 260;
+        const rot = ph * 0.35 + i * 0.22;
+        const hue = (190 + i * 28 + ph * 90) % 360;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(rot);
+        ctx.strokeStyle = `hsla(${hue}, 100%, 62%, ${(1 - prog) * (0.45 + bp * 0.45)})`;
+        ctx.lineWidth = 2 + (1 - prog) * (2.5 + bp * 2.5);
+        ctx.strokeRect(-r * 0.72, -r * 0.72, r * 1.44, r * 1.44);
+        ctx.restore();
+      }
+      ctx.globalCompositeOperation = 'source-over';
+
+    } else if (pat === 14) {
+      // 14: Cyber Mirrored Audio Waveform Ribbons
+      ctx.globalCompositeOperation = 'lighter';
+      for (let layer = 0; layer < 3; layer++) {
+        const hue = layer === 0 ? 188 : (layer === 1 ? 312 : 52);
+        ctx.strokeStyle = `hsla(${hue}, 100%, 62%, ${0.42 + bp * 0.38})`;
+        ctx.lineWidth = 2.4 + bp * 1.8;
+        ctx.beginPath();
+        for (let x = 0; x <= 400; x += 8) {
+          const env = Math.sin((x / 400) * Math.PI);
+          const amp = (28 + bp * 54 + layer * 14) * env;
+          const yOff = Math.sin(x * (0.025 + layer * 0.008) + ph * (2.4 + layer * 0.7)) * amp;
+          if (x === 0) ctx.moveTo(x, cy + yOff); else ctx.lineTo(x, cy + yOff);
+        }
+        ctx.stroke();
+        ctx.beginPath();
+        for (let x = 0; x <= 400; x += 8) {
+          const env = Math.sin((x / 400) * Math.PI);
+          const amp = (28 + bp * 54 + layer * 14) * env;
+          const yOff = Math.sin(x * (0.025 + layer * 0.008) + ph * (2.4 + layer * 0.7)) * amp;
+          if (x === 0) ctx.moveTo(x, cy - yOff); else ctx.lineTo(x, cy - yOff);
+        }
+        ctx.stroke();
+      }
+      ctx.globalCompositeOperation = 'source-over';
+
+    } else if (pat === 15) {
+      // 15: Disco Mirrorball Spotlights & Sparkle Burst
+      ctx.globalCompositeOperation = 'lighter';
+      for (let b = 0; b < 6; b++) {
+        const ang = (b / 6) * Math.PI * 2 + ph * 0.55;
+        const spread = 0.16 + bp * 0.08;
+        const hue = (b * 60 + ph * 120) % 360;
+        const grad = ctx.createRadialGradient(cx, cy * 0.72, 10, cx, cy * 0.72, 320);
+        grad.addColorStop(0, `hsla(${hue}, 100%, 72%, ${0.28 + bp * 0.25})`);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy * 0.72);
+        ctx.lineTo(cx + Math.cos(ang - spread) * 340, cy * 0.72 + Math.sin(ang - spread) * 340);
+        ctx.lineTo(cx + Math.cos(ang + spread) * 340, cy * 0.72 + Math.sin(ang + spread) * 340);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Faceted disco core
+      const coreR = 26 + bp * 12;
+      ctx.fillStyle = 'rgba(235,250,255,0.88)';
+      ctx.beginPath(); ctx.arc(cx, cy * 0.72, coreR, 0, Math.PI * 2); ctx.fill();
+      for (let s = 0; s < 18; s++) {
+        const sa = s * 1.618 * Math.PI + ph * 0.9;
+        const sd = 40 + ((s * 53 + ph * 110) % 190);
+        ctx.fillStyle = `hsla(${(s * 37 + ph * 140) % 360}, 100%, 78%, ${0.55 + bp * 0.45})`;
+        ctx.fillRect(cx + Math.cos(sa) * sd - 2, cy * 0.72 + Math.sin(sa) * sd * 0.75 - 2, 4, 4);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+
+    } else if (pat === 16) {
+      // 16: Continuous 6-cut Anime Girl & Club Story BGA (18s, Ken Burns + crossfade + beat flash)
+      const storyElapsed = (Date.now() - mvTimer) / 18000;
+      const seg = Math.min(5.999, Math.max(0, storyElapsed * 6));
+      const idx = Math.floor(seg);
+      const frac = seg - idx;
+      const frames = ['mv_club_1.jpg', 'mv_club_2.jpg', 'mv_club_3.jpg', 'mv_club_4.jpg', 'mv_club_5.jpg', 'mv_club_6.jpg'];
+
+      const drawClubFrame = (fi, tLocal, alpha) => {
+        const img = artAssets[frames[fi]];
+        if (!img || !img.complete || !img.naturalWidth) return;
+        const zoom = 1.05 + tLocal * 0.14 + bp * 0.035;
+        const dir = (fi % 2 === 0) ? 1 : -1;
+        const panX = (tLocal - 0.5) * 28 * dir;
+        const panY = (fi % 3 === 1 ? -1 : 1) * (tLocal - 0.5) * 14;
+        const dw = 400 * zoom;
+        const dh = aH * zoom;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(img, cx - dw / 2 + panX, aY + aH / 2 - dh / 2 + panY, dw, dh);
+        ctx.restore();
+      };
+
+      drawClubFrame(idx, frac, 1);
+      if (frac > 0.78 && idx < 5) {
+        const fade = (frac - 0.78) / 0.22;
+        drawClubFrame(idx + 1, 0, fade);
+      }
+      ctx.fillStyle = `rgba(12, 6, 22, ${0.24 - bp * 0.12})`;
+      ctx.fillRect(0, aY, 400, aH);
+      if (bp > 0.68) {
+        ctx.fillStyle = `rgba(255, 220, 245, ${(bp - 0.68) * 0.22})`;
         ctx.fillRect(0, aY, 400, aH);
       }
 
@@ -2151,7 +2499,7 @@
       ctx.font = 'bold 12px Arial';
       ctx.font = 'bold 13px "JetBrains Mono", monospace';
       ctx.fillStyle = 'rgba(200, 225, 255, 0.78)';
-      ctx.fillText('GROOVITY ARTS  ·  V2.0', 200, 628);
+      ctx.fillText('GROOVITY ARTS  ·  V2.5', 200, 628);
       ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin((now - appStartTime) / 360));
       ctx.fillStyle = '#0ff';
       ctx.font = 'bold 26px "Barlow Condensed", "Arial Black", sans-serif';
@@ -2302,22 +2650,66 @@
       }
 
       // Semi-transparent gradient dark glass note plate so full-stage MV shines through clearly
+      const isAutoActive = now < autoPlayUntil;
       ctx.save();
       const plateGrad = ctx.createLinearGradient(0, PLATE_TOP, 0, PLATE_TOP + PLATE_HEIGHT);
-      plateGrad.addColorStop(0.0, 'rgba(6, 10, 22, 0.72)');
-      plateGrad.addColorStop(0.5, 'rgba(10, 14, 28, 0.56)');
-      plateGrad.addColorStop(1.0, 'rgba(6, 10, 22, 0.76)');
+      if (isAutoActive) {
+        plateGrad.addColorStop(0.0, 'rgba(65, 55, 14, 0.72)');
+        plateGrad.addColorStop(0.5, 'rgba(88, 74, 18, 0.56)');
+        plateGrad.addColorStop(1.0, 'rgba(65, 55, 14, 0.74)');
+      } else {
+        plateGrad.addColorStop(0.0, 'rgba(6, 10, 22, 0.72)');
+        plateGrad.addColorStop(0.5, 'rgba(10, 14, 28, 0.56)');
+        plateGrad.addColorStop(1.0, 'rgba(6, 10, 22, 0.76)');
+      }
       ctx.fillStyle = plateGrad;
       ctx.fillRect(0, PLATE_TOP, 400, PLATE_HEIGHT);
       // Subtle top & bottom neon track guide rails
       const railGrad = ctx.createLinearGradient(0, 0, 400, 0);
-      railGrad.addColorStop(0, 'rgba(0,246,255,0.65)');
-      railGrad.addColorStop(0.5, 'rgba(255,51,204,0.65)');
-      railGrad.addColorStop(1, 'rgba(0,246,255,0.65)');
+      if (isAutoActive) {
+        railGrad.addColorStop(0, 'rgba(255,224,51,0.72)');
+        railGrad.addColorStop(0.5, 'rgba(255,250,180,0.78)');
+        railGrad.addColorStop(1, 'rgba(255,224,51,0.72)');
+      } else {
+        railGrad.addColorStop(0, 'rgba(0,246,255,0.65)');
+        railGrad.addColorStop(0.5, 'rgba(255,51,204,0.65)');
+        railGrad.addColorStop(1, 'rgba(0,246,255,0.65)');
+      }
       ctx.fillStyle = railGrad;
       ctx.fillRect(0, PLATE_TOP, 400, 1.5);
       ctx.fillRect(0, PLATE_TOP + PLATE_HEIGHT - 1.5, 400, 1.5);
       ctx.restore();
+
+      // Active item status text stacked cleanly above the note plate (sorted by remaining time)
+      const activeTags = [];
+      if (now < autoPlayUntil)  activeTags.push({ rem: autoPlayUntil - now,  t: `AUTO PLAY ${((autoPlayUntil - now) / 1000).toFixed(1)}s`, c: '#ffe033' });
+      if (now < bigNoteUntil)   activeTags.push({ rem: bigNoteUntil - now,   t: `BIG NOTE x2 ${((bigNoteUntil - now) / 1000).toFixed(1)}s`, c: '#ff66cc' });
+      if (now < smallNoteUntil) activeTags.push({ rem: smallNoteUntil - now, t: `SMALL NOTE x2 ${((smallNoteUntil - now) / 1000).toFixed(1)}s`, c: '#ff5e7e' });
+      if (now < bigCueUntil)    activeTags.push({ rem: bigCueUntil - now,    t: `BIG CUE ${((bigCueUntil - now) / 1000).toFixed(1)}s`, c: '#39ff88' });
+      if (now < smallCueUntil)  activeTags.push({ rem: smallCueUntil - now,  t: `SMALL CUE ${((smallCueUntil - now) / 1000).toFixed(1)}s`, c: '#ff8a00' });
+      if (now < suddenUntil)    activeTags.push({ rem: suddenUntil - now,    t: `SUDDEN ${((suddenUntil - now) / 1000).toFixed(1)}s`, c: '#ff4444' });
+      activeTags.sort((a, b) => a.rem - b.rem);
+      if (activeTags.length === 0 && now < itemBanner.until) {
+        activeTags.push({ rem: itemBanner.until - now, t: itemBanner.text, c: itemBanner.color });
+      }
+      if (activeTags.length > 0) {
+        ctx.save();
+        ctx.font = 'bold 11px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        activeTags.forEach((tag, idx) => {
+          const ty = PLATE_TOP - 5 - idx * 14;
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = 'rgba(0,0,0,0.88)';
+          ctx.strokeText(tag.t, 200, ty);
+          ctx.shadowColor = tag.c;
+          ctx.shadowBlur = 9;
+          ctx.fillStyle = tag.c;
+          ctx.fillText(tag.t, 200, ty);
+          ctx.shadowBlur = 0;
+        });
+        ctx.restore();
+      }
 
       // Note rail & cue
       ctx.save();
@@ -2340,16 +2732,64 @@
       ctx.lineTo(JUDGE_X, START_Y + (GRID - 1) * GAP + 10);
       ctx.stroke();
 
+      const noteR = getNoteRadius(now);
       for (let i = notesStart; i < notes.length; i++) {
         const n = notes[i];
-        ctx.fillStyle = n.hit ? '#444' : n.miss ? 'rgba(200,0,0,0.5)' : n.isRemix ? flashColor : '#fff';
+        const showAuto = isAutoActive && !n.hit && !n.miss;
+        ctx.fillStyle = n.hit ? '#444' : n.miss ? 'rgba(200,0,0,0.5)' : showAuto ? '#fff07a' : n.isRemix ? flashColor : '#fff';
         ctx.beginPath();
-        ctx.arc(n.x, n.y, 10, 0, Math.PI * 2);
+        ctx.arc(n.x, n.y, noteR, 0, Math.PI * 2);
         ctx.fill();
+        if (showAuto) {
+          ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
       }
-      ctx.fillStyle = remixBtnPressed ? flashColor : '#0f0';
-      ctx.fillRect(JUDGE_X - 15, cueY - 20, 30, 40);
+      const cueScaleNow = getCueScale(now);
+      const cueH = Math.round(40 * cueScaleNow);
+      const cueColor = remixBtnPressed ? flashColor : (now < bigCueUntil ? '#39ff88' : (now < smallCueUntil ? '#ff8a00' : '#0f0'));
+      ctx.fillStyle = cueColor;
+      ctx.fillRect(JUDGE_X - 15, cueY - cueH / 2, 30, cueH);
+
+      // Sudden Attack debuff shutter: covers 30% (120px) from the incoming note direction
+      // Drawn inside the reversePlay transform so it always matches incoming direction!
+      if (now < suddenUntil) {
+        const sX = 280;
+        const sW = 120;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(sX, PLATE_TOP, sW, PLATE_HEIGHT);
+        ctx.clip();
+        ctx.fillStyle = '#0c0f18';
+        ctx.fillRect(sX, PLATE_TOP, sW, PLATE_HEIGHT);
+        // Subtle hazard diagonal stripes along shutter face
+        ctx.strokeStyle = 'rgba(255, 58, 58, 0.28)';
+        ctx.lineWidth = 8;
+        for (let dy = -PLATE_HEIGHT; dy < PLATE_HEIGHT * 2; dy += 22) {
+          ctx.beginPath();
+          ctx.moveTo(sX - 10, PLATE_TOP + dy);
+          ctx.lineTo(sX + sW + 10, PLATE_TOP + dy + 44);
+          ctx.stroke();
+        }
+        // Bright warning edge rail on incoming boundary
+        ctx.fillStyle = '#ff3b3b';
+        ctx.fillRect(sX, PLATE_TOP, 3, PLATE_HEIGHT);
+        ctx.restore();
+      }
       ctx.restore();
+
+      // Upright SUDDEN badge over shutter so text is never mirrored in reversePlay
+      if (now < suddenUntil) {
+        ctx.save();
+        const badgeX = options.reversePlay ? 60 : 340;
+        ctx.font = 'bold 12px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = 'rgba(255,90,90,0.92)';
+        ctx.fillText('SUDDEN', badgeX, PLATE_TOP + PLATE_HEIGHT / 2);
+        ctx.restore();
+      }
 
       remixHitFx.forEach((rf) => {
         const a = Math.max(0, (rf.e - now) / 600);
@@ -2413,6 +2853,15 @@
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
       ctx.fillText('HP', hpX - 9, HP_Y + hpH / 2 + 1);
+      if (missGuardCount > 0) {
+        ctx.font = 'bold 11px "JetBrains Mono", monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'bottom';
+        ctx.shadowColor = '#00e5ff';
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = '#7cf7ff';
+        ctx.fillText(`🛡 MISS GUARD x${missGuardCount}`, hpX + hpW, HP_Y - 4);
+      }
       ctx.restore();
       // DJ Hardware Input Deck Plate (brushed dark metal + recessed panel + corner bolts + reactive LEDs)
       const deckTop = HP_Y + 14;
@@ -2500,20 +2949,133 @@
       ctx.fillRect(28, deckTop + 8, 344, 2.5);
       ctx.restore();
 
-      // Subtle decorative center hardware mixer LED meter strip (reactive to beat & input!)
-      const mxX = 200;
-      const meterOn = Math.round(
-        (dragging || remixBtnPressed) ? (7 + Math.sin(now / 40) * 1.5) : (2 + groovePulse * 4.5)
-      );
-      for (let m = 0; m < 8; m++) {
-        const my = deckTop + 62 + m * 24;
-        const lit = m >= (8 - meterOn);
-        const mCol = m < 2 ? '#ff3377' : (m < 5 ? '#ffe033' : '#00f6ff');
-        ctx.fillStyle = lit ? mCol : 'rgba(255,255,255,0.06)';
-        ctx.globalAlpha = lit ? ((dragging || remixBtnPressed) ? 0.95 : 0.45) : 0.3;
-        roundRectPath(mxX - 8, my, 16, 10, 3);
-        ctx.fill();
+      // Center Vertical Item Gauge (smooth solid single-color tube + strong charge-up burst)
+      const mxX = options.reverseControl ? 184 : 216;
+      const iconY = deckTop + 44;
+      const gaugeTop = deckTop + 76;
+      const gaugeW = 22;
+      const gaugeTotalH = 176;
+      const gRatio = Math.min(1, itemGauge / Math.max(1, itemGaugeTarget));
+      const fillH = Math.round(gaugeTotalH * gRatio);
+      const hitAge = itemGaugeHitAt > 0 ? Math.max(0, (now - itemGaugeHitAt) / 520) : 1;
+      const hitKick = hitAge < 1 ? Math.pow(1 - hitAge, 2) : 0;
+
+      // Mystery Item Box Badge (shows '?' before trigger; briefly flashes rolled icon on trigger)
+      const isRevealing = now < lastRolledItem.until;
+      const boxColor = isRevealing ? lastRolledItem.color : (hitKick > 0.15 ? '#e8ffff' : '#00e5ff');
+      const boxPulse = isRevealing ? 1.0 : (0.55 + 0.45 * Math.sin(now / 260));
+      ctx.save();
+      ctx.translate(mxX, iconY);
+      const boxScale = 1 + hitKick * 0.18;
+      ctx.scale(boxScale, boxScale);
+      ctx.shadowColor = boxColor;
+      ctx.shadowBlur = (isRevealing ? 16 : 8) + hitKick * 22 + groovePulse * 5;
+      roundRectPath(-18, -18, 36, 36, 9);
+      ctx.fillStyle = isRevealing ? 'rgba(18, 22, 38, 0.96)' : 'rgba(10, 14, 26, 0.94)';
+      ctx.fill();
+      ctx.lineWidth = 2 + hitKick * 1.2;
+      ctx.strokeStyle = boxColor;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = isRevealing ? 1.0 : (0.78 + 0.22 * boxPulse);
+      ctx.fillStyle = isRevealing ? lastRolledItem.color : (hitKick > 0.2 ? '#ffffff' : '#dff8ff');
+      ctx.font = isRevealing ? 'bold 17px Arial, sans-serif' : '900 22px "Barlow Condensed", "Arial Black", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(isRevealing ? lastRolledItem.icon : '?', 0, isRevealing ? -1 : 1);
+      ctx.restore();
+
+      // Shockwave expanding outline ring around gauge housing on gauge gain
+      if (hitKick > 0) {
+        const exp = (1 - Math.sqrt(hitKick)) * 11;
+        ctx.save();
+        ctx.globalAlpha = hitKick * 0.85;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.5 * hitKick + 0.5;
+        ctx.shadowColor = '#00e5ff';
+        ctx.shadowBlur = 18 * hitKick;
+        roundRectPath(mxX - gaugeW / 2 - 4 - exp, gaugeTop - 4 - exp, gaugeW + 8 + exp * 2, gaugeTotalH + 8 + exp * 2, 7 + exp * 0.5);
+        ctx.stroke();
+        ctx.restore();
       }
+
+      // Recessed smooth gauge housing
+      ctx.save();
+      if (hitKick > 0) {
+        ctx.shadowColor = '#00e5ff';
+        ctx.shadowBlur = 18 * hitKick;
+      }
+      roundRectPath(mxX - gaugeW / 2 - 4, gaugeTop - 4, gaugeW + 8, gaugeTotalH + 8, 7);
+      ctx.fillStyle = 'rgba(7, 9, 15, 0.94)';
+      ctx.fill();
+      ctx.strokeStyle = hitKick > 0.15 ? `rgba(180,250,255,${0.45 + 0.55 * hitKick})` : 'rgba(190, 220, 255, 0.30)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.restore();
+
+      // Smooth solid single-color vertical fill (no segments!)
+      if (fillH > 0) {
+        const fy = gaugeTop + gaugeTotalH - fillH;
+        ctx.save();
+        roundRectPath(mxX - gaugeW / 2, fy, gaugeW, fillH, Math.min(5, fillH / 2));
+        ctx.clip();
+
+        // Solid vibrant electric cyan base (flashes white-hot on gain)
+        ctx.fillStyle = hitKick > 0.25 ? '#9efaff' : '#00d9ff';
+        ctx.fillRect(mxX - gaugeW / 2, fy, gaugeW, fillH);
+
+        // Moving subtle vertical sheen band rising smoothly
+        const sheenPeriod = 1500;
+        const sheenP = (now % sheenPeriod) / sheenPeriod;
+        const sheenY = gaugeTop + gaugeTotalH - sheenP * (gaugeTotalH + 70) + 35;
+        const sheenGrad = ctx.createLinearGradient(0, sheenY - 26, 0, sheenY + 26);
+        sheenGrad.addColorStop(0, 'rgba(255,255,255,0)');
+        sheenGrad.addColorStop(0.5, `rgba(255,255,255,${0.26 + 0.35 * hitKick})`);
+        sheenGrad.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = sheenGrad;
+        ctx.fillRect(mxX - gaugeW / 2, sheenY - 26, gaugeW, 52);
+
+        // Glossy glass highlight along left edge
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
+        ctx.fillRect(mxX - gaugeW / 2 + 2, fy, 4, fillH);
+
+        // Intense flash crest right at the rising top meniscus
+        if (hitKick > 0) {
+          ctx.fillStyle = `rgba(255,255,255,${0.9 * hitKick})`;
+          ctx.fillRect(mxX - gaugeW / 2, fy, gaugeW, Math.max(6, fillH * 0.28 * hitKick));
+        }
+        ctx.restore();
+
+        // Subtle outer glow meniscus line at top of fill
+        ctx.save();
+        ctx.shadowColor = '#00f6ff';
+        ctx.shadowBlur = 8 + hitKick * 18;
+        ctx.fillStyle = '#e8ffff';
+        ctx.fillRect(mxX - gaugeW / 2 + 1, fy - 1, gaugeW - 2, 2.5);
+        ctx.restore();
+      }
+
+      ctx.globalAlpha = 1;
+      ctx.save();
+      ctx.translate(mxX, gaugeTop + gaugeTotalH + 15);
+      if (hitKick > 0) {
+        const ts = 1 + hitKick * 0.28;
+        ctx.scale(ts, ts);
+        ctx.shadowColor = '#00f6ff';
+        ctx.shadowBlur = 12 * hitKick;
+      }
+      ctx.fillStyle = hitKick > 0.2 ? '#ffffff' : '#c8e8ff';
+      ctx.font = 'bold 11px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${itemGauge}/${itemGaugeTarget}`, 0, 0);
+      ctx.restore();
+
+      ctx.fillStyle = isRevealing ? lastRolledItem.color : '#6ee7ff';
+      ctx.font = 'bold 9px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText('RANDOM', mxX, gaugeTop + gaugeTotalH + 25);
       ctx.restore();
 
       // Scratch turntable (photorealistic spinning vinyl deck!)
@@ -2653,9 +3215,11 @@
       ctx.shadowColor = '#df00ff';
       ctx.shadowBlur = 6;
       ctx.fillText(`TIME ${curT}`, 390, 25);
-      ctx.fillStyle = currentBPM >= MAX_BPM - 5 ? flashColor : '#5cf6ff';
-      ctx.shadowColor = '#0ff';
-      ctx.fillText(`BPM ${String(currentBPM).padStart(3, '0')}`, 390, 44);
+      const isBpmFlash = now < bpmFlash.until;
+      ctx.fillStyle = isBpmFlash ? bpmFlash.color : (currentBPM >= MAX_BPM - 5 ? flashColor : '#5cf6ff');
+      ctx.shadowColor = isBpmFlash ? bpmFlash.color : '#0ff';
+      ctx.shadowBlur = isBpmFlash ? 14 : 6;
+      ctx.fillText(isBpmFlash ? `BPM ${String(currentBPM).padStart(3, '0')} ${bpmFlash.text}` : `BPM ${String(currentBPM).padStart(3, '0')}`, 390, 44);
       ctx.restore();
 
       const vJX = getVisualJudgeX();
@@ -2727,11 +3291,12 @@
       if (now < judgeTxt.e) {
         const isCool = judgeTxt.t === 'COOL';
         const isGood = judgeTxt.t === 'GOOD';
+        const isAutoJ = judgeTxt.t === 'AUTO';
         const scl = isCool ? (1.0 + 0.12 * Math.abs(Math.sin(now / 75))) : 1.0;
         const jSize = isCool ? 37 : 29; // ~15% smaller than 44px / 34px
         const rimColor = isCool
           ? (['#00f5ff', '#ff2d95', '#ffe84d', '#00f5ff'][Math.floor(now / 65) % 4])
-          : (isGood ? '#39ff88' : '#4a0014');
+          : (isAutoJ ? '#00e5ff' : (isGood ? '#39ff88' : '#4a0014'));
         ctx.save();
         ctx.translate(vJX, cueY - 46);
         ctx.scale(scl, scl);
@@ -2757,6 +3322,10 @@
           jg.addColorStop(0.42, '#d8f6ff');
           jg.addColorStop(0.55, '#6eeaff');
           jg.addColorStop(1, '#ff77cc');
+        } else if (isAutoJ) {
+          jg.addColorStop(0, '#ffffff');
+          jg.addColorStop(0.5, '#b8f7ff');
+          jg.addColorStop(1, '#00c8ff');
         } else if (isGood) {
           jg.addColorStop(0, '#ffffff');
           jg.addColorStop(0.5, '#b8ffd6');
@@ -2783,6 +3352,72 @@
         ctx.strokeRect(-sz / 2, -sz / 2, sz, sz);
         ctx.restore();
       });
+
+      // Item activation full-screen flash burst
+      if (now < itemFlash.until) {
+        const p = (now - itemFlash.start) / Math.max(1, itemFlash.until - itemFlash.start);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, (1 - p) * 0.42);
+        ctx.fillStyle = itemFlash.color;
+        ctx.fillRect(0, 0, 400, 700);
+        ctx.globalAlpha = Math.max(0, (1 - p) * 0.85);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 8 * (1 - p) + 2;
+        ctx.strokeRect(4, 4, 392, 692);
+        ctx.restore();
+      }
+
+      // Item activation cinematic cut-in marquee across the combo band (right whoosh -> slow drift -> left whoosh)
+      if (now < itemCutin.until) {
+        const el = Math.max(0, now - itemCutin.start);
+        const t = Math.min(1, el / Math.max(1, itemCutin.dur));
+        let bandAlpha = 1.0;
+        let textX = 200;
+        if (t < 0.14) {
+          const k = t / 0.14;
+          const easeOut = 1 - Math.pow(1 - k, 3);
+          bandAlpha = easeOut;
+          textX = 560 + (228 - 560) * easeOut;
+        } else if (t < 0.84) {
+          const k = (t - 0.14) / 0.70;
+          bandAlpha = 1.0;
+          textX = 228 + (172 - 228) * k;
+        } else {
+          const k = (t - 0.84) / 0.16;
+          const easeIn = k * k * k;
+          bandAlpha = 1 - easeIn;
+          textX = 172 + (-220 - 172) * easeIn;
+        }
+        const bandY = UI_INFO_Y - 34;
+        const bandH = 60;
+        ctx.save();
+        ctx.globalAlpha = bandAlpha * 0.84;
+        ctx.fillStyle = itemCutin.debuff ? '#1a060b' : '#060c18';
+        ctx.fillRect(0, bandY, 400, bandH);
+        // Accent top/bottom neon rail lines
+        ctx.globalAlpha = bandAlpha;
+        ctx.fillStyle = itemCutin.color;
+        ctx.fillRect(0, bandY, 400, 2.5);
+        ctx.fillRect(0, bandY + bandH - 2.5, 400, 2.5);
+        // Big sliding icon + Korean name
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = itemCutin.color;
+        ctx.shadowBlur = 16;
+        ctx.font = '900 28px Pretendard, "Barlow Condensed", "Arial Black", sans-serif';
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+        const cutLabel = `${itemCutin.icon}  ${itemCutin.text}`;
+        ctx.strokeText(cutLabel, textX, bandY + 23);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(cutLabel, textX, bandY + 23);
+        ctx.shadowBlur = 0;
+        // Compact effect subtitle
+        ctx.font = 'bold 11px "JetBrains Mono", monospace';
+        ctx.fillStyle = itemCutin.color;
+        ctx.fillText(itemCutin.sub, textX, bandY + 46);
+        ctx.restore();
+      }
 
       sparks.forEach((p) => {
         ctx.fillStyle = '#fff';
@@ -3055,7 +3690,7 @@
     ctx.fillStyle = 'rgba(255,255,255,0.18)';
     ctx.font = '10px Arial';
     ctx.textAlign = 'center';
-    ctx.fillText('Copyright 2026 Groovity ARTs - v2.0', 200, 688);
+    ctx.fillText('Copyright 2026 Groovity ARTs - v2.5', 200, 688);
     ctx.restore();
   }
 
@@ -3141,3 +3776,4 @@
 </script>
 </body>
 </html>
+<!-- v2.5.0 item overhaul + debuffs + mystery box + cutin marquee -->
