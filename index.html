@@ -1468,10 +1468,14 @@
     scratchMoveLog = [];
   }
 
-  function applyScratchDelta(delta) {
-    if (delta === 0) return;
+  function applyScratchDelta(rawDelta, logicalScale) {
+    if (rawDelta === 0) return;
     const now = Date.now();
-    const dir = delta > 0 ? 1 : -1;
+    const effScale = (typeof logicalScale === 'number' && logicalScale > 0) ? Math.min(logicalScale, 1.0) : 1.0;
+    const moveScale = (typeof logicalScale === 'number' && logicalScale > 0) ? Math.min(logicalScale, 1.15) : 1.0;
+    const trigDelta = rawDelta / effScale;
+    const delta = rawDelta / moveScale;
+    const dir = rawDelta > 0 ? 1 : -1;
     if (scratchLastDir !== 0 && dir !== scratchLastDir) {
       scratchAccel = 1.0;
       scratchAccelStep = 0;
@@ -1481,7 +1485,7 @@
     }
     scratchLastDir = dir;
     scratchLastMoveAt = now;
-    scratchMoveLog.push({ t: now, d: Math.abs(delta) });
+    scratchMoveLog.push({ t: now, d: Math.abs(trigDelta) });
     let windowDist = 0;
     const cutoff = now - SCRATCH_ACCEL_WINDOW;
     while (scratchMoveLog.length > 0 && scratchMoveLog[0].t < cutoff) {
@@ -1501,14 +1505,13 @@
       scratchAccelStep = 0;
     }
     targetCueY = Math.max(START_Y, Math.min(START_Y + (GRID - 1) * GAP, targetCueY + delta * SENSITIVITY * scratchAccel));
-    wheelA += delta * 0.05;
+    wheelA += (rawDelta / (logicalScale || 1)) * 0.05;
   }
 
   window.addEventListener('mousemove', (e) => {
     pointerPos = toLogical(e.clientX, e.clientY);
     if (inputMode === 'PC' && dragging && scene === SCENE.INGAME && step === STEP.PLAY) {
-      const delta = (e.clientY - lastY) / gameScale;
-      applyScratchDelta(delta);
+      applyScratchDelta(e.clientY - lastY, gameScale);
       lastY = e.clientY;
     }
   });
@@ -1622,8 +1625,7 @@
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         if (t.identifier === scratchTouchId) {
-          const delta = (t.clientY - lastY) / gameScale;
-          applyScratchDelta(delta);
+          applyScratchDelta(t.clientY - lastY, gameScale);
           lastY = t.clientY;
           break;
         }
