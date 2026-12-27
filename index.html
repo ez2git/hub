@@ -217,6 +217,7 @@
   let sceneTimer = Date.now();
   let appStartTime = Date.now();
   let inputMode = 'MOBILE';
+  let pcAutoReverseControl = false;
 
   let hp = MAX_HP;
   let score = 0;
@@ -233,7 +234,7 @@
 
   let wheelA = 0;
   let dragging = false;
-  let lastY = 0;
+  let lastY = null;
   let spacePressed = false;
   let shake = 0;
   let scratchTouchId = null;
@@ -998,6 +999,7 @@
     pauseStartTime = Date.now();
     pauseExitConfirm = false;
     settingOrigin = 'pause';
+    lastY = null;
     scene = SCENE.PAUSE;
   }
 
@@ -1008,6 +1010,7 @@
   }
 
   function resumeFromPause() {
+    lastY = null;
     if (settingOrigin === 'mode') {
       scene = SCENE.MODE;
       return;
@@ -1063,7 +1066,7 @@
       return;
     }
     if (pos.y > 180 && pos.y < 226) { options.reversePlay = !options.reversePlay; return; }
-    if (pos.y > 234 && pos.y < 280) { options.reverseControl = !options.reverseControl; return; }
+    if (pos.y > 234 && pos.y < 280) { options.reverseControl = !options.reverseControl; pcAutoReverseControl = false; return; }
     if (pos.y > 288 && pos.y < 334) {
       options.muted = !options.muted;
       if (!options.muted) { unlockAudio(); playSound('cool'); }
@@ -1106,6 +1109,7 @@
     wheelA = 0;
     scratchTouchId = null;
     dragging = false;
+    lastY = null;
     remixBtnPressed = false;
     scratchAccel = 1.0;
     scratchAccelStep = 0;
@@ -1388,6 +1392,15 @@
             selectedDetail = null;
           } else {
             inputMode = btn.id;
+            // PC PLAY enters with the mirrored control panel (scratch right / REMIX left).
+            // TOUCH keeps its original layout unless it was auto-reversed by a PC entry.
+            if (btn.id === 'PC') {
+              options.reverseControl = true;
+              pcAutoReverseControl = true;
+            } else if (pcAutoReverseControl) {
+              options.reverseControl = false;
+              pcAutoReverseControl = false;
+            }
             scene = SCENE.TUTORIAL;
           }
           return;
@@ -1510,10 +1523,21 @@
 
   window.addEventListener('mousemove', (e) => {
     pointerPos = toLogical(e.clientX, e.clientY);
-    if (inputMode === 'PC' && dragging && scene === SCENE.INGAME && step === STEP.PLAY) {
+    if (inputMode === 'PC' && scene === SCENE.INGAME && step === STEP.PLAY) {
+      // PC PLAY: no-click scratch. Vertical mouse movement always drives the scratch while playing.
+      if (lastY === null) { lastY = e.clientY; return; }
+      // Skip the delta while the pointer is over the top HUD buttons (PAUSE / SFX) so the queue never jumps on the way up.
+      if (hitRect(pointerPos, PAUSE_BTN) || hitRect(pointerPos, MUTE_BTN)) { lastY = e.clientY; return; }
       applyScratchDelta(e.clientY - lastY, gameScale);
       lastY = e.clientY;
     }
+  });
+
+  window.addEventListener('mouseleave', () => {
+    lastY = null;
+  });
+  document.documentElement.addEventListener('mouseleave', () => {
+    lastY = null;
   });
 
   window.addEventListener('mousedown', (e) => {
@@ -1537,6 +1561,14 @@
     unlockAudio();
     if (scene === SCENE.TUTORIAL) { startInGame(); return; }
     if (scene === SCENE.PAUSE) {
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        e.preventDefault();
+        if (!e.repeat) {
+          if (pauseExitConfirm) pauseExitConfirm = false;
+          else resumeFromPause();
+        }
+        return;
+      }
       if (e.key === 'y' || e.key === 'Y') {
         if (pauseExitConfirm) {
           if (settingOrigin === 'mode') scene = SCENE.TITLE;
@@ -1550,7 +1582,11 @@
       }
     }
     if (scene === SCENE.INGAME && step === STEP.PLAY) {
-      if (e.code === 'KeyP') { enterPause(); return; }
+      if (e.code === 'KeyP' || e.code === 'Escape') {
+        e.preventDefault();
+        if (!e.repeat) enterPause();
+        return;
+      }
       if (inputMode === 'PC' && e.code === 'Space' && !spacePressed) {
         spacePressed = true;
         remixBtnPressed = true;
@@ -1653,6 +1689,7 @@
 
   function resetInputState() {
     dragging = false;
+    lastY = null;
     scratchTouchId = null;
     remixBtnPressed = false;
     spacePressed = false;
@@ -2301,6 +2338,96 @@
     return y;
   }
 
+  // Multi-color inline rich text wrap helper (same greedy word wrapping as wrapText).
+  // runs: [{ t: text, c: color, b: bold }] — spaces split words, colors/bold change mid-line.
+  function wrapRichText(runs, x, y, maxWidth, lineHeight, fontBase, fontBold) {
+    const words = [];
+    let curWord = [];
+    const flushWord = () => { if (curWord.length) { words.push(curWord); curWord = []; } };
+    for (let i = 0; i < runs.length; i++) {
+      const color = runs[i].c;
+      const bold = !!runs[i].b;
+      const text = runs[i].t;
+      for (let j = 0; j < text.length; j++) {
+        const ch = text[j];
+        if (ch === ' ') { flushWord(); continue; }
+        const last = curWord[curWord.length - 1];
+        if (last && last.c === color && last.b === bold) last.t += ch;
+        else curWord.push({ t: ch, c: color, b: bold });
+      }
+    }
+    flushWord();
+
+    ctx.font = fontBase;
+    const spaceW = ctx.measureText(' ').width;
+    const widths = [];
+    for (let i = 0; i < words.length; i++) {
+      let ww = 0;
+      for (let j = 0; j < words[i].length; j++) {
+        ctx.font = words[i][j].b ? fontBold : fontBase;
+        ww += ctx.measureText(words[i][j].t).width;
+      }
+      widths.push(ww);
+    }
+
+    const drawWords = (arr) => {
+      let cx = x;
+      for (let i = 0; i < arr.length; i++) {
+        const w = arr[i];
+        for (let j = 0; j < w.length; j++) {
+          const run = w[j];
+          ctx.font = run.b ? fontBold : fontBase;
+          ctx.fillStyle = run.c;
+          ctx.fillText(run.t, cx, y);
+          cx += ctx.measureText(run.t).width;
+        }
+        cx += spaceW;
+      }
+    };
+
+    let lineWords = [];
+    let lineW = 0;
+    let lastBaseY = y;
+    for (let i = 0; i < words.length; i++) {
+      const addW = lineWords.length ? spaceW + widths[i] : widths[i];
+      if (lineWords.length && lineW + addW > maxWidth) {
+        drawWords(lineWords);
+        lastBaseY = y;
+        y += lineHeight;
+        lineWords = [];
+        lineW = 0;
+      }
+      lineWords.push(words[i]);
+      lineW += lineWords.length > 1 ? spaceW + widths[i] : widths[i];
+    }
+    if (lineWords.length) {
+      drawWords(lineWords);
+      lastBaseY = y;
+    }
+    return lastBaseY;
+  }
+
+  // Single-line multi-color text centered on centerX using measureText widths.
+  function drawRichCentered(runs, centerX, y, fontBase, fontBold) {
+    ctx.textAlign = 'left';
+    const widths = [];
+    let total = 0;
+    for (let i = 0; i < runs.length; i++) {
+      ctx.font = runs[i].b ? fontBold : fontBase;
+      const w = ctx.measureText(runs[i].t).width;
+      widths.push(w);
+      total += w;
+    }
+    let cx = centerX - total / 2;
+    for (let i = 0; i < runs.length; i++) {
+      ctx.font = runs[i].b ? fontBold : fontBase;
+      ctx.fillStyle = runs[i].c;
+      ctx.fillText(runs[i].t, cx, y);
+      cx += widths[i];
+    }
+    ctx.textAlign = 'center';
+  }
+
   // ── Sub-renderers ────────────────────────────────────────────────
   function renderResult(data, now, customRank) {
     if (!drawArt('bg_lobby.jpg', 0, 0, 400, 700, 1)) {
@@ -2455,20 +2582,55 @@
     ctx.fill();
     ctx.stroke();
 
+    // Arcade neon palette for keyword highlights
+    const HC = '#00f6ff'; // scratch / move / mouse
+    const HM = '#ff4dff'; // REMIX / SPACE / glowing note
+    const HY = '#ffe033'; // ESC / P
+    const HG = '#39ff88'; // pause / touch
+    const HB = '#e8eefb'; // body text
+    const HS = '#b9c6de'; // sub note
+    const koFont = '14px Pretendard, Arial, sans-serif';
+    const koBold = 'bold 14px Pretendard, Arial, sans-serif';
+    const enFont = '13px Arial, sans-serif';
+    const enBold = 'bold 13px Arial, sans-serif';
+    const noteFont = '12px Pretendard, Arial, sans-serif';
+    const noteBold = 'bold 12px Pretendard, Arial, sans-serif';
+
     ctx.textAlign = 'left';
     ctx.fillStyle = isMobile ? '#0f0' : '#0ff';
     ctx.font = 'bold 13px Arial';
     ctx.fillText('[ KO ]', 35, 134);
-    ctx.fillStyle = '#ddd';
-    ctx.font = '14px Pretendard, Arial, sans-serif';
     if (isMobile) {
       let y = 160;
-      y = wrapText('스크래치를 터치한 상태로 위아래로 움직여 다가오는 노트를 받아내세요.', 35, y, 330, 22) + 28;
-      wrapText('반짝이는 노트는 받아내는 동시에 오른쪽 REMIX 버튼을 누르세요!', 35, y, 330, 22);
+      y = wrapRichText([
+        { t: '스크래치', c: HC, b: true }, { t: '를 ', c: HB },
+        { t: '터치', c: HC, b: true }, { t: '한 상태로 ', c: HB },
+        { t: '위아래로', c: HC, b: true }, { t: ' 움직여 다가오는 노트를 받아내세요.', c: HB }
+      ], 35, y, 330, 22, koFont, koBold) + 28;
+      wrapRichText([
+        { t: '반짝이는 노트', c: HM, b: true }, { t: '는 받아내는 동시에 오른쪽 ', c: HB },
+        { t: 'REMIX', c: HM, b: true }, { t: ' 버튼을 누르세요!', c: HB }
+      ], 35, y, 330, 22, koFont, koBold);
     } else {
       let y = 160;
-      y = wrapText('스크래치를 마우스 왼쪽 버튼으로 누른 채 위아래로 움직여 노트를 받아내세요.', 35, y, 330, 22) + 28;
-      wrapText('반짝이는 노트는 받아내는 동시에 스페이스 바를 누르세요!', 35, y, 330, 22);
+      y = wrapRichText([
+        { t: '스크래치', c: HC, b: true }, { t: ' = ', c: HB },
+        { t: '마우스 위·아래 이동', c: HC, b: true }, { t: ' (클릭 불필요)', c: HS }
+      ], 35, y, 330, 22, koFont, koBold) + 30;
+      y = wrapRichText([
+        { t: 'REMIX', c: HM, b: true }, { t: ' = ', c: HB },
+        { t: 'SPACE', c: HM, b: true }, { t: ' 또는 ', c: HB },
+        { t: '버튼 클릭', c: HM, b: true }
+      ], 35, y, 330, 22, koFont, koBold) + 30;
+      y = wrapRichText([
+        { t: '일시정지', c: HG, b: true }, { t: ' = ', c: HB },
+        { t: 'ESC / P', c: HY, b: true }, { t: ' (전체화면은 P 권장)', c: HS }
+      ], 35, y, 330, 22, koFont, koBold) + 24;
+      wrapRichText([
+        { t: '※ 컨트롤 패널 자동 반전 (', c: HS },
+        { t: '스크래치 → 오른쪽', c: HC, b: true },
+        { t: ')', c: HS }
+      ], 35, y, 330, 16, noteFont, noteBold);
     }
 
     ctx.strokeStyle = 'rgba(255,255,255,0.15)';
@@ -2481,30 +2643,65 @@
     ctx.fillStyle = isMobile ? '#0f0' : '#0ff';
     ctx.font = 'bold 13px Arial';
     ctx.fillText('[ EN ]', 35, 324);
-    ctx.fillStyle = '#bbb';
-    ctx.font = '13px Arial, sans-serif';
     if (isMobile) {
       let y = 348;
-      y = wrapText('Touch & hold the SCRATCH, then drag UP/DOWN to catch incoming notes.', 35, y, 330, 20) + 22;
-      wrapText('When a GLOWING note appears, catch it while tapping the REMIX button!', 35, y, 330, 20);
+      y = wrapRichText([
+        { t: 'Touch & hold', c: HC, b: true }, { t: ' the ', c: HB },
+        { t: 'SCRATCH', c: HC, b: true }, { t: ', then ', c: HB },
+        { t: 'drag UP/DOWN', c: HC, b: true }, { t: ' to catch incoming notes.', c: HB }
+      ], 35, y, 330, 20, enFont, enBold) + 22;
+      wrapRichText([
+        { t: 'When a ', c: HB }, { t: 'GLOWING', c: HM, b: true },
+        { t: ' note appears, catch it while tapping the ', c: HB },
+        { t: 'REMIX', c: HM, b: true }, { t: ' button!', c: HB }
+      ], 35, y, 330, 20, enFont, enBold);
     } else {
       let y = 348;
-      y = wrapText('Hold LEFT CLICK on the SCRATCH and move UP/DOWN to catch notes.', 35, y, 330, 20) + 22;
-      wrapText('When a GLOWING note appears, catch it while pressing SPACEBAR!', 35, y, 330, 20);
+      y = wrapRichText([
+        { t: 'SCRATCH', c: HC, b: true }, { t: ' = ', c: HB },
+        { t: 'Move mouse UP/DOWN', c: HC, b: true }, { t: ' (no click)', c: HS }
+      ], 35, y, 330, 20, enFont, enBold) + 30;
+      y = wrapRichText([
+        { t: 'REMIX', c: HM, b: true }, { t: ' = ', c: HB },
+        { t: 'SPACE', c: HM, b: true }, { t: ' or click the button', c: HB }
+      ], 35, y, 330, 20, enFont, enBold) + 30;
+      y = wrapRichText([
+        { t: 'PAUSE', c: HG, b: true }, { t: ' = ', c: HB },
+        { t: 'ESC / P', c: HY, b: true }, { t: ' (use P in fullscreen)', c: HS }
+      ], 35, y, 330, 20, enFont, enBold) + 26;
+      wrapRichText([
+        { t: '※ Control panel auto-mirrored (', c: HS },
+        { t: 'SCRATCH → right', c: HC, b: true },
+        { t: ')', c: HS }
+      ], 35, y, 330, 16, noteFont, noteBold);
     }
 
-    ctx.fillStyle = '#888';
-    ctx.font = '12px Pretendard, Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('아이폰 무음 모드에서도 사운드가 재생되도록 보정되어 있습니다.', 200, 512);
+    if (isMobile) {
+      ctx.fillStyle = '#888';
+      ctx.font = '12px Pretendard, Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('아이폰 무음 모드에서도 사운드가 재생되도록 보정되어 있습니다.', 200, 512);
+    } else {
+      ctx.textAlign = 'center';
+    }
 
     ctx.globalAlpha = 0.6 + 0.4 * Math.abs(Math.sin(now / 400));
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 20px Arial';
-    ctx.fillText(isMobile ? 'TOUCH TO START' : 'PRESS ANY KEY OR CLICK', 200, 582);
-    ctx.fillStyle = '#888';
-    ctx.font = '14px Pretendard, Arial, sans-serif';
-    ctx.fillText(isMobile ? '터치하면 시작합니다' : '아무 키나 누르거나 클릭하세요', 200, 606);
+    if (isMobile) {
+      drawRichCentered([
+        { t: 'TOUCH', c: HG, b: true }, { t: ' TO ', c: HB, b: true }, { t: 'START', c: HC, b: true }
+      ], 200, 582, 'bold 20px Arial', 'bold 20px Arial');
+      drawRichCentered([
+        { t: '터치', c: HG }, { t: '하면 시작합니다', c: HB }
+      ], 200, 606, '14px Pretendard, Arial, sans-serif', '14px Pretendard, Arial, sans-serif');
+    } else {
+      drawRichCentered([
+        { t: 'PRESS ANY KEY', c: HC, b: true }, { t: ' OR ', c: HB, b: true }, { t: 'CLICK', c: HM, b: true }
+      ], 200, 582, 'bold 20px Arial', 'bold 20px Arial');
+      drawRichCentered([
+        { t: '아무 키', c: HC }, { t: '나 누르거나 ', c: HB }, { t: '클릭', c: HM }, { t: '하세요', c: HB }
+      ], 200, 606, '14px Pretendard, Arial, sans-serif', '14px Pretendard, Arial, sans-serif');
+    }
+    ctx.textAlign = 'center';
     ctx.globalAlpha = 1;
   }
 
@@ -3960,3 +4157,4 @@
 </body>
 </html>
 <!-- v2.5.0 item overhaul + debuffs + mystery box + cutin marquee -->
+<!-- PC PLAY update: auto reverse control + no-click mouse scratch + ESC/P pause + colored tutorial text -->
