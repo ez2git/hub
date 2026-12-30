@@ -1542,7 +1542,23 @@
 
   window.addEventListener('mousedown', (e) => {
     if (Date.now() - lastTouchTime < 500) return;
-    handleTap(toLogical(e.clientX, e.clientY), false);
+    const pos = toLogical(e.clientX, e.clientY);
+    // PC PLAY: left click anywhere on the play field fires REMIX! immediately (no timing assist, no drag filter).
+    // Only real HUD / DOM UI buttons keep their own click behavior.
+    if (inputMode === 'PC' && scene === SCENE.INGAME && step === STEP.PLAY) {
+      if (e.button !== 0) return;
+      const uiEl = e.target && e.target.closest ? e.target.closest('button, a, input, select, textarea, label') : null;
+      if (uiEl) return;
+      if (!hitRect(pos, PAUSE_BTN) && !hitRect(pos, MUTE_BTN)) {
+        ensureBgm();
+        unlockAudio();
+        pointerPos = pos;
+        remixBtnPressed = true;
+        handleRemixAction();
+        return;
+      }
+    }
+    handleTap(pos, false);
   });
 
   window.addEventListener('mouseup', () => {
@@ -2620,7 +2636,8 @@
       y = wrapRichText([
         { t: 'REMIX', c: HM, b: true }, { t: ' = ', c: HB },
         { t: 'SPACE', c: HM, b: true }, { t: ' 또는 ', c: HB },
-        { t: '버튼 클릭', c: HM, b: true }
+        { t: '마우스 좌클릭', c: HM, b: true },
+        { t: ' (화면 아무 곳이나)', c: HS }
       ], 35, y, 330, 22, koFont, koBold) + 30;
       y = wrapRichText([
         { t: '일시정지', c: HG, b: true }, { t: ' = ', c: HB },
@@ -2663,7 +2680,9 @@
       ], 35, y, 330, 20, enFont, enBold) + 30;
       y = wrapRichText([
         { t: 'REMIX', c: HM, b: true }, { t: ' = ', c: HB },
-        { t: 'SPACE', c: HM, b: true }, { t: ' or click the button', c: HB }
+        { t: 'SPACE', c: HM, b: true }, { t: ' or ', c: HB },
+        { t: 'LEFT CLICK', c: HM, b: true },
+        { t: ' (anywhere)', c: HS }
       ], 35, y, 330, 20, enFont, enBold) + 30;
       y = wrapRichText([
         { t: 'PAUSE', c: HG, b: true }, { t: ' = ', c: HB },
